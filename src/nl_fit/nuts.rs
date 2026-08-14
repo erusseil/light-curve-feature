@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::rc::Rc;
+use tinyvec::ArrayVec;
 
 /// NUTS (No-U-Turn Sampler) for non-linear least squares
 ///
@@ -89,41 +90,41 @@ impl LogpError for NutsLogpError {
     }
 }
 
-struct LogpFunc<F, DF, LP, const NPARAMS: usize> {
+struct LogpFunc<F, DF, LP, const MAX_NPARAMS: usize> {
     ts: Rc<Data<f64>>,
     model: F,
     derivatives: DF,
     ln_prior: LP,
-    lower: [f64; NPARAMS],
-    upper: [f64; NPARAMS],
+    lower: [f64; MAX_NPARAMS],
+    upper: [f64; MAX_NPARAMS],
 }
 
-impl<F, DF, LP, const NPARAMS: usize> HasDims for LogpFunc<F, DF, LP, NPARAMS> {
+impl<F, DF, LP, const MAX_NPARAMS: usize> HasDims for LogpFunc<F, DF, LP, MAX_NPARAMS> {
     fn dim_sizes(&self) -> HashMap<String, u64> {
         HashMap::from([
-            ("unconstrained_parameter".to_string(), NPARAMS as u64),
-            ("dim".to_string(), NPARAMS as u64),
+            ("unconstrained_parameter".to_string(), MAX_NPARAMS as u64),
+            ("dim".to_string(), MAX_NPARAMS as u64),
         ])
     }
 }
 
-impl<F, DF, LP, const NPARAMS: usize> CpuLogpFunc for LogpFunc<F, DF, LP, NPARAMS>
+impl<F, DF, LP, const MAX_NPARAMS: usize> CpuLogpFunc for LogpFunc<F, DF, LP, MAX_NPARAMS>
 where
-    F: Clone + Fn(f64, &[f64; NPARAMS]) -> f64,
-    DF: Clone + Fn(f64, &[f64; NPARAMS], &mut [f64; NPARAMS]),
-    LP: LnPriorEvaluator<NPARAMS>,
+    F: Clone + Fn(f64, &[f64; MAX_NPARAMS]) -> f64,
+    DF: Clone + Fn(f64, &[f64; MAX_NPARAMS], &mut [f64; MAX_NPARAMS]),
+    LP: LnPriorEvaluator<MAX_NPARAMS>,
 {
     type LogpError = NutsLogpError;
     type FlowParameters = ();
     type ExpandedVector = Vec<f64>;
 
     fn dim(&self) -> usize {
-        NPARAMS
+        MAX_NPARAMS
     }
 
     fn logp(&mut self, params: &[f64], grad: &mut [f64]) -> Result<f64, Self::LogpError> {
         // Check boundaries
-        let params_array: [f64; NPARAMS] = params
+        let params_array: [f64; MAX_NPARAMS] = params
             .try_into()
             .map_err(|_| NutsLogpError::NonRecoverable)?;
 
@@ -133,7 +134,7 @@ where
 
         // Calculate log-likelihood (negative chi-squared)
         let mut residual = 0.0;
-        let mut grad_array = [0.0; NPARAMS];
+        let mut grad_array = [0.0; MAX_NPARAMS];
 
         // Compute -chi^2/2 and its gradient
         Zip::from(&self.ts.t)
@@ -145,9 +146,9 @@ where
                 residual += (inv_err * diff).powi(2);
 
                 // Gradient of chi^2 with respect to parameters
-                let mut model_grad = [0.0; NPARAMS];
+                let mut model_grad = [0.0; MAX_NPARAMS];
                 (self.derivatives)(t, &params_array, &mut model_grad);
-                for i in 0..NPARAMS {
+                for i in 0..MAX_NPARAMS {
                     grad_array[i] += 2.0 * inv_err.powi(2) * diff * model_grad[i];
                 }
             });
@@ -155,13 +156,13 @@ where
         let lnlike = -0.5 * residual;
 
         // Add prior and compute its gradient
-        let mut prior_grad = [0.0; NPARAMS];
+        let mut prior_grad = [0.0; MAX_NPARAMS];
         let lnprior = self.ln_prior.ln_prior(&params_array, Some(&mut prior_grad));
 
         // Gradient is d(lnlike + lnprior)/d(params)
         // = d(lnlike)/d(params) + d(lnprior)/d(params)
         // = -0.5 * d(chi^2)/d(params) + d(lnprior)/d(params)
-        for i in 0..NPARAMS {
+        for i in 0..MAX_NPARAMS {
             grad[i] = -0.5 * grad_array[i] + prior_grad[i];
         }
 
@@ -178,20 +179,22 @@ where
 }
 
 impl CurveFitTrait for NutsCurveFit {
-    fn curve_fit<F, DF, LP, const NPARAMS: usize>(
+    fn curve_fit<F, DF, LP, const MAX_NPARAMS: usize>(
         &self,
         ts: Rc<Data<f64>>,
-        x0: &[f64; NPARAMS],
-        bounds: (&[f64; NPARAMS], &[f64; NPARAMS]),
+        x0: &ArrayVec<[f64; MAX_NPARAMS]>,
+        bounds: (&ArrayVec<[f64; MAX_NPARAMS]>, &ArrayVec<[f64; MAX_NPARAMS]>),
         model: F,
         derivatives: DF,
         ln_prior: LP,
-    ) -> CurveFitResult<f64, NPARAMS>
+    ) -> CurveFitResult<f64, MAX_NPARAMS>
     where
-        F: 'static + Clone + Fn(f64, &[f64; NPARAMS]) -> f64,
-        DF: 'static + Clone + Fn(f64, &[f64; NPARAMS], &mut [f64; NPARAMS]),
-        LP: LnPriorEvaluator<NPARAMS>,
+        F: 'static + Clone + Fn(f64, &[f64; MAX_NPARAMS]) -> f64,
+        DF: 'static + Clone + Fn(f64, &[f64; MAX_NPARAMS], &mut [f64; MAX_NPARAMS]),
+        LP: LnPriorEvaluator<MAX_NPARAMS>,
     {
+        let real_nparams = x0.len();
+        let x0 = x0.as_inner();
         let nsamples = ts.t.len();
 
         let logp_func = LogpFunc {
@@ -199,8 +202,8 @@ impl CurveFitTrait for NutsCurveFit {
             model: model.clone(),
             derivatives: derivatives.clone(),
             ln_prior: ln_prior.clone(),
-            lower: *bounds.0,
-            upper: *bounds.1,
+            lower: *bounds.0.as_inner(),
+            upper: *bounds.1.as_inner(),
         };
 
         let math = CpuMath::new(logp_func);
@@ -232,7 +235,7 @@ impl CurveFitTrait for NutsCurveFit {
             match sampler.expanded_draw() {
                 Ok((draw, _expanded, stats, _progress)) => {
                     // Convert draw to array
-                    let params: [f64; NPARAMS] = Vec::from(draw)
+                    let params: [f64; MAX_NPARAMS] = Vec::from(draw)
                         .try_into()
                         .expect("Failed to convert draw to array");
 
@@ -252,7 +255,14 @@ impl CurveFitTrait for NutsCurveFit {
         }
 
         match self.fine_tuning_algorithm.as_ref() {
-            Some(algo) => algo.curve_fit(ts, &best_x, bounds, model, derivatives, ln_prior),
+            Some(algo) => algo.curve_fit(
+                ts,
+                &ArrayVec::from(best_x),
+                bounds,
+                model,
+                derivatives,
+                ln_prior,
+            ),
             None => {
                 // Calculate chi-squared for the best parameters
                 let mut residual = 0.0;
@@ -262,7 +272,7 @@ impl CurveFitTrait for NutsCurveFit {
                     .for_each(|&t, &m, &inv_err| {
                         residual += (inv_err * (model(t, &best_x) - m)).powi(2);
                     });
-                let reduced_chi2 = residual / ((nsamples - NPARAMS) as f64);
+                let reduced_chi2 = residual / ((nsamples - real_nparams) as f64);
 
                 CurveFitResult {
                     x: best_x,
@@ -405,8 +415,11 @@ mod tests {
         let nuts = NutsCurveFit::new(500, 500, None);
         let result = nuts.curve_fit(
             data,
-            &init_internal,
-            (&lower_internal, &upper_internal),
+            &ArrayVec::from(init_internal),
+            (
+                &ArrayVec::from(lower_internal),
+                &ArrayVec::from(upper_internal),
+            ),
             model,
             derivatives,
             transformed_prior,

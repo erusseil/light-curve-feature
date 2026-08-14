@@ -13,29 +13,34 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::fmt::Debug;
 use std::rc::Rc;
+use tinyvec::ArrayVec;
 
 #[derive(Clone, Debug)]
-pub struct CurveFitResult<T, const NPARAMS: usize> {
-    pub x: [T; NPARAMS],
+pub struct CurveFitResult<T, const MAX_NPARAMS: usize> {
+    pub x: [T; MAX_NPARAMS],
     pub reduced_chi2: T,
     pub success: bool,
 }
 
 #[enum_dispatch]
 pub trait CurveFitTrait: Clone + Debug + Serialize + DeserializeOwned {
-    fn curve_fit<F, DF, LP, const NPARAMS: usize>(
+    /// `x0` and `bounds` have `MAX_NPARAMS` capacity, but their `.len()` gives the actual
+    /// (possibly smaller) number of meaningful parameters, used e.g. for degrees-of-freedom
+    /// counting. Implementations should still do the underlying math on the full
+    /// `[f64; MAX_NPARAMS]` array (via `.as_inner()`), not just the meaningful prefix.
+    fn curve_fit<F, DF, LP, const MAX_NPARAMS: usize>(
         &self,
         ts: Rc<Data<f64>>,
-        x0: &[f64; NPARAMS],
-        bounds: (&[f64; NPARAMS], &[f64; NPARAMS]),
+        x0: &ArrayVec<[f64; MAX_NPARAMS]>,
+        bounds: (&ArrayVec<[f64; MAX_NPARAMS]>, &ArrayVec<[f64; MAX_NPARAMS]>),
         model: F,
         derivatives: DF,
         ln_prior: LP,
-    ) -> CurveFitResult<f64, NPARAMS>
+    ) -> CurveFitResult<f64, MAX_NPARAMS>
     where
-        F: 'static + Clone + Fn(f64, &[f64; NPARAMS]) -> f64,
-        DF: 'static + Clone + Fn(f64, &[f64; NPARAMS], &mut [f64; NPARAMS]),
-        LP: LnPriorEvaluator<NPARAMS>;
+        F: 'static + Clone + Fn(f64, &[f64; MAX_NPARAMS]) -> f64,
+        DF: 'static + Clone + Fn(f64, &[f64; MAX_NPARAMS], &mut [f64; MAX_NPARAMS]),
+        LP: LnPriorEvaluator<MAX_NPARAMS>;
 }
 
 /// Optimization algorithm for non-linear least squares

@@ -9,6 +9,7 @@ use ordered_float::NotNan;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
+use tinyvec::ArrayVec;
 
 /// Ceres-Solver non-linear least-squares wrapper
 ///
@@ -60,20 +61,24 @@ impl Default for CeresCurveFit {
 }
 
 impl CurveFitTrait for CeresCurveFit {
-    fn curve_fit<F, DF, LP, const NPARAMS: usize>(
+    fn curve_fit<F, DF, LP, const MAX_NPARAMS: usize>(
         &self,
         ts: Rc<Data<f64>>,
-        x0: &[f64; NPARAMS],
-        bounds: (&[f64; NPARAMS], &[f64; NPARAMS]),
+        x0: &ArrayVec<[f64; MAX_NPARAMS]>,
+        bounds: (&ArrayVec<[f64; MAX_NPARAMS]>, &ArrayVec<[f64; MAX_NPARAMS]>),
         model: F,
         derivatives: DF,
         _ln_prior: LP,
-    ) -> CurveFitResult<f64, NPARAMS>
+    ) -> CurveFitResult<f64, MAX_NPARAMS>
     where
-        F: 'static + Clone + Fn(f64, &[f64; NPARAMS]) -> f64,
-        DF: 'static + Clone + Fn(f64, &[f64; NPARAMS], &mut [f64; NPARAMS]),
-        LP: LnPriorEvaluator<NPARAMS>,
+        F: 'static + Clone + Fn(f64, &[f64; MAX_NPARAMS]) -> f64,
+        DF: 'static + Clone + Fn(f64, &[f64; MAX_NPARAMS], &mut [f64; MAX_NPARAMS]),
+        LP: LnPriorEvaluator<MAX_NPARAMS>,
     {
+        let real_nparams = x0.len();
+        let x0 = x0.as_inner();
+        let bounds = (bounds.0.as_inner(), bounds.1.as_inner());
+
         let func: CurveFunctionType = {
             let model = model.clone();
             Box::new(move |t, parameters, y, jacobians| {
@@ -84,9 +89,9 @@ impl CurveFitTrait for CeresCurveFit {
                     return false;
                 }
                 if let Some(jacobians) = jacobians {
-                    let jacobians: &mut [_; NPARAMS] = jacobians.try_into().unwrap();
+                    let jacobians: &mut [_; MAX_NPARAMS] = jacobians.try_into().unwrap();
                     let der = {
-                        let mut der = [0.0; NPARAMS];
+                        let mut der = [0.0; MAX_NPARAMS];
                         derivatives(t, parameters, &mut der);
                         der
                     };
@@ -133,7 +138,7 @@ impl CurveFitTrait for CeresCurveFit {
             .fold(0.0, |acc, &t, &m, &inv_err| {
                 acc + ((model(t, &x) - m) * inv_err).powi(2)
             })
-            / (ts.t.len() - NPARAMS) as f64;
+            / (ts.t.len() - real_nparams) as f64;
         CurveFitResult {
             x,
             reduced_chi2,
@@ -190,8 +195,11 @@ mod tests {
         let fitter = CeresCurveFit::new(14, None);
         let result = fitter.curve_fit(
             ts,
-            &param_init,
-            (&[f64::NEG_INFINITY; 3], &[f64::INFINITY; 3]),
+            &ArrayVec::from(param_init),
+            (
+                &ArrayVec::from([f64::NEG_INFINITY; 3]),
+                &ArrayVec::from([f64::INFINITY; 3]),
+            ),
             nonlinear_func,
             nonlinear_func_derivatives,
             crate::nl_fit::LnPrior::none(),

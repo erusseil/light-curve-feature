@@ -101,7 +101,6 @@ impl Default for LinexpFit {
 
 lazy_info!(
     LINEXP_FIT_INFO,
-    LinexpFit,
     size: NPARAMS + 1,
     min_ts_length: NPARAMS + 1,
     t_required: true,
@@ -111,12 +110,18 @@ lazy_info!(
     variability_required: true,
 );
 
-struct Params<'a, T> {
-    internal: &'a [T; NPARAMS],
-    external: [T; NPARAMS],
+impl<const MAX_NPARAMS: usize> EvaluatorInfoTrait for LinexpFit<MAX_NPARAMS> {
+    fn get_info(&self) -> &EvaluatorInfo {
+        &LINEXP_FIT_INFO
+    }
 }
 
-impl<T> Params<'_, T>
+struct Params<'a, T, const MAX_NPARAMS: usize> {
+    internal: &'a [T; MAX_NPARAMS],
+    external: [T; MAX_NPARAMS],
+}
+
+impl<T, const MAX_NPARAMS: usize> Params<'_, T, MAX_NPARAMS>
 where
     T: LikeFloat,
 {
@@ -151,12 +156,12 @@ where
     }
 }
 
-impl<T, U> FitModelTrait<T, U, NPARAMS> for LinexpFit
+impl<T, U, const MAX_NPARAMS: usize> FitModelTrait<T, U, MAX_NPARAMS> for LinexpFit<MAX_NPARAMS>
 where
     T: Float + Into<U>,
     U: LikeFloat,
 {
-    fn model(t: T, param: &[U; NPARAMS]) -> U
+    fn model(t: T, param: &[U; MAX_NPARAMS]) -> U
     where
         T: Float + Into<U>,
         U: LikeFloat,
@@ -171,13 +176,16 @@ where
     }
 }
 
-impl<T> FitFunctionTrait<T, NPARAMS> for LinexpFit where T: Float {}
+impl<T, const MAX_NPARAMS: usize> FitFunctionTrait<T, MAX_NPARAMS> for LinexpFit<MAX_NPARAMS> where
+    T: Float
+{
+}
 
-impl<T> FitDerivalivesTrait<T, NPARAMS> for LinexpFit
+impl<T, const MAX_NPARAMS: usize> FitDerivalivesTrait<T, MAX_NPARAMS> for LinexpFit<MAX_NPARAMS>
 where
     T: Float,
 {
-    fn derivatives(t: T, param: &[T; NPARAMS], jac: &mut [T; NPARAMS]) {
+    fn derivatives(t: T, param: &[T; MAX_NPARAMS], jac: &mut [T; MAX_NPARAMS]) {
         let x = Params {
             internal: param,
             external: Self::internal_to_dimensionless(param),
@@ -196,11 +204,11 @@ where
     }
 }
 
-impl<T> FitInitsBoundsTrait<T, NPARAMS> for LinexpFit
+impl<T, const MAX_NPARAMS: usize> FitInitsBoundsTrait<T, MAX_NPARAMS> for LinexpFit<MAX_NPARAMS>
 where
     T: Float,
 {
-    fn init_and_bounds_from_ts(&self, ts: &mut TimeSeries<T>) -> FitInitsBoundsArrays<NPARAMS> {
+    fn init_and_bounds_from_ts(&self, ts: &mut TimeSeries<T>) -> FitInitsBoundsArrays<MAX_NPARAMS> {
         match &self.inits_bounds {
             LinexpInitsBounds::Default => LinexpInitsBounds::default_from_ts(ts),
             LinexpInitsBounds::Arrays(arrays) => arrays.as_ref().clone(),
@@ -211,12 +219,14 @@ where
     }
 }
 
-impl FitParametersOriginalDimLessTrait<NPARAMS> for LinexpFit {
+impl<const MAX_NPARAMS: usize> FitParametersOriginalDimLessTrait<MAX_NPARAMS>
+    for LinexpFit<MAX_NPARAMS>
+{
     fn orig_to_dimensionless(
         norm_data: &NormalizedData<f64>,
-        orig: &[f64; NPARAMS],
-    ) -> [f64; NPARAMS] {
-        array_vec!([f64; NPARAMS] =>
+        orig: &[f64; MAX_NPARAMS],
+    ) -> [f64; MAX_NPARAMS] {
+        array_vec!([f64; MAX_NPARAMS] =>
             norm_data.m_to_norm_scale(orig[0]), // A amplitude
             norm_data.t_to_norm(orig[1]),       // t_0 reference_time
             norm_data.t_to_norm_scale(orig[2]), // tau fall time
@@ -227,9 +237,9 @@ impl FitParametersOriginalDimLessTrait<NPARAMS> for LinexpFit {
 
     fn dimensionless_to_orig(
         norm_data: &NormalizedData<f64>,
-        norm: &[f64; NPARAMS],
-    ) -> [f64; NPARAMS] {
-        array_vec!([f64; NPARAMS] =>
+        norm: &[f64; MAX_NPARAMS],
+    ) -> [f64; MAX_NPARAMS] {
+        array_vec!([f64; MAX_NPARAMS] =>
             norm_data.m_to_orig_scale(norm[0]), // A amplitude
             norm_data.t_to_orig(norm[1]),       // t_0 reference_time
             norm_data.t_to_orig_scale(norm[2]), // tau fall time
@@ -239,24 +249,28 @@ impl FitParametersOriginalDimLessTrait<NPARAMS> for LinexpFit {
     }
 }
 
-impl<U> FitParametersInternalDimlessTrait<U, NPARAMS> for LinexpFit
+impl<U, const MAX_NPARAMS: usize> FitParametersInternalDimlessTrait<U, MAX_NPARAMS>
+    for LinexpFit<MAX_NPARAMS>
 where
     U: LikeFloat,
 {
-    fn dimensionless_to_internal(params: &[U; NPARAMS]) -> [U; NPARAMS] {
+    fn dimensionless_to_internal(params: &[U; MAX_NPARAMS]) -> [U; MAX_NPARAMS] {
         *params
     }
 
-    fn internal_to_dimensionless(params: &[U; NPARAMS]) -> [U; NPARAMS] {
-        [params[0].abs(), params[1], params[2].abs(), params[3]]
+    fn internal_to_dimensionless(params: &[U; MAX_NPARAMS]) -> [U; MAX_NPARAMS] {
+        let real = [params[0].abs(), params[1], params[2].abs(), params[3]];
+        std::array::from_fn(|i| real.get(i).copied().unwrap_or_else(U::zero))
     }
 }
 
-impl FitParametersInternalExternalTrait<NPARAMS> for LinexpFit {
+impl<const MAX_NPARAMS: usize> FitParametersInternalExternalTrait<MAX_NPARAMS>
+    for LinexpFit<MAX_NPARAMS>
+{
     fn jacobian_internal_to_external(
         norm_data: &NormalizedData<f64>,
-        internal: &[f64; NPARAMS],
-    ) -> [f64; NPARAMS] {
+        internal: &[f64; MAX_NPARAMS],
+    ) -> [f64; MAX_NPARAMS] {
         // The full transformation is: external = dimensionless_to_orig(internal_to_dimensionless(internal))
         // internal_to_dimensionless applies abs() to params[0], [2]
         // dimensionless_to_orig scales by m_std (params 0,3) and t_std (params 1,2)
@@ -264,7 +278,7 @@ impl FitParametersInternalExternalTrait<NPARAMS> for LinexpFit {
         // ∂|x|/∂x = sign(x), so the Jacobian is:
         let m_std = norm_data.m_std();
         let t_std = norm_data.t_std();
-        array_vec!([f64; NPARAMS] =>
+        array_vec!([f64; MAX_NPARAMS] =>
             internal[0].signum() * m_std, // A amplitude: |internal[0]| * m_std
             t_std,                        // t0: internal[1] * t_std + t_mean
             internal[2].signum() * t_std, // tau: |internal[2]| * t_std
@@ -274,17 +288,19 @@ impl FitParametersInternalExternalTrait<NPARAMS> for LinexpFit {
     }
 }
 
-impl FitFeatureEvaluatorGettersTrait<NPARAMS> for LinexpFit {
+impl<const MAX_NPARAMS: usize> FitFeatureEvaluatorGettersTrait<MAX_NPARAMS>
+    for LinexpFit<MAX_NPARAMS>
+{
     fn get_algorithm(&self) -> &CurveFitAlgorithm {
         &self.algorithm
     }
 
-    fn ln_prior_from_ts<T: Float>(&self, ts: &mut TimeSeries<T>) -> LnPrior<NPARAMS> {
+    fn ln_prior_from_ts<T: Float>(&self, ts: &mut TimeSeries<T>) -> LnPrior<MAX_NPARAMS> {
         self.ln_prior.ln_prior_from_ts(ts)
     }
 }
 
-impl FeatureNamesDescriptionsTrait for LinexpFit {
+impl<const MAX_NPARAMS: usize> FeatureNamesDescriptionsTrait for LinexpFit<MAX_NPARAMS> {
     fn get_names(&self) -> Vec<&str> {
         vec![
             "linexp_fit_amplitude",
@@ -306,7 +322,7 @@ impl FeatureNamesDescriptionsTrait for LinexpFit {
     }
 }
 
-impl<T> FeatureEvaluator<T> for LinexpFit
+impl<T, const MAX_NPARAMS: usize> FeatureEvaluator<T> for LinexpFit<MAX_NPARAMS>
 where
     T: Float,
 {
@@ -334,8 +350,10 @@ impl LinexpInitsBounds {
     ) -> Self {
         Self::OptionArrays(OptionFitInitsBoundsArrays::new(init, lower, upper).into())
     }
+}
 
-    fn default_from_ts<T: Float>(ts: &mut TimeSeries<T>) -> FitInitsBoundsArrays<NPARAMS> {
+impl<const MAX_NPARAMS: usize> LinexpInitsBounds<MAX_NPARAMS> {
+    fn default_from_ts<T: Float>(ts: &mut TimeSeries<T>) -> FitInitsBoundsArrays<MAX_NPARAMS> {
         let t_min: f64 = ts.t.get_min().value_into().unwrap();
         let t_max: f64 = ts.t.get_max().value_into().unwrap();
         let t_amplitude = t_max - t_min;
@@ -362,13 +380,13 @@ impl LinexpInitsBounds {
         let (b_lower, b_upper) = (m_min - 100.0 * m_amplitude, m_max + 100.0 * m_amplitude);
 
         FitInitsBoundsArrays {
-            init: array_vec!([f64; NPARAMS] => a_init, t0_init, tau_init, b_init)
+            init: array_vec!([f64; MAX_NPARAMS] => a_init, t0_init, tau_init, b_init)
                 .into_inner()
                 .into(),
-            lower: array_vec!([f64; NPARAMS] => a_lower, t0_lower, tau_lower, b_lower)
+            lower: array_vec!([f64; MAX_NPARAMS] => a_lower, t0_lower, tau_lower, b_lower)
                 .into_inner()
                 .into(),
-            upper: array_vec!([f64; NPARAMS] => a_upper, t0_upper, tau_upper, b_upper)
+            upper: array_vec!([f64; MAX_NPARAMS] => a_upper, t0_upper, tau_upper, b_upper)
                 .into_inner()
                 .into(),
         }
@@ -385,8 +403,10 @@ impl LinexpLnPrior {
     pub fn fixed(ln_prior: LnPrior<NPARAMS>) -> Self {
         Self::Fixed(ln_prior.into())
     }
+}
 
-    pub fn ln_prior_from_ts<T: Float>(&self, _ts: &mut TimeSeries<T>) -> LnPrior<NPARAMS> {
+impl<const MAX_NPARAMS: usize> LinexpLnPrior<MAX_NPARAMS> {
+    pub fn ln_prior_from_ts<T: Float>(&self, _ts: &mut TimeSeries<T>) -> LnPrior<MAX_NPARAMS> {
         match self {
             Self::Fixed(ln_prior) => ln_prior.as_ref().clone(),
         }

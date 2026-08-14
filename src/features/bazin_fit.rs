@@ -103,7 +103,6 @@ impl Default for BazinFit {
 
 lazy_info!(
     BAZIN_FIT_INFO,
-    BazinFit,
     size: NPARAMS + 1,
     min_ts_length: NPARAMS + 1,
     t_required: true,
@@ -113,12 +112,18 @@ lazy_info!(
     variability_required: true,
 );
 
-struct Params<'a, T> {
-    internal: &'a [T; NPARAMS],
-    external: [T; NPARAMS],
+impl<const MAX_NPARAMS: usize> EvaluatorInfoTrait for BazinFit<MAX_NPARAMS> {
+    fn get_info(&self) -> &EvaluatorInfo {
+        &BAZIN_FIT_INFO
+    }
 }
 
-impl<T> Params<'_, T>
+struct Params<'a, T, const MAX_NPARAMS: usize> {
+    internal: &'a [T; MAX_NPARAMS],
+    external: [T; MAX_NPARAMS],
+}
+
+impl<T, const MAX_NPARAMS: usize> Params<'_, T, MAX_NPARAMS>
 where
     T: LikeFloat,
 {
@@ -163,12 +168,12 @@ where
     }
 }
 
-impl<T, U> FitModelTrait<T, U, NPARAMS> for BazinFit
+impl<T, U, const MAX_NPARAMS: usize> FitModelTrait<T, U, MAX_NPARAMS> for BazinFit<MAX_NPARAMS>
 where
     T: Float + Into<U>,
     U: LikeFloat,
 {
-    fn model(t: T, param: &[U; NPARAMS]) -> U
+    fn model(t: T, param: &[U; MAX_NPARAMS]) -> U
     where
         T: Float + Into<U>,
         U: LikeFloat,
@@ -184,13 +189,16 @@ where
     }
 }
 
-impl<T> FitFunctionTrait<T, NPARAMS> for BazinFit where T: Float {}
+impl<T, const MAX_NPARAMS: usize> FitFunctionTrait<T, MAX_NPARAMS> for BazinFit<MAX_NPARAMS> where
+    T: Float
+{
+}
 
-impl<T> FitDerivalivesTrait<T, NPARAMS> for BazinFit
+impl<T, const MAX_NPARAMS: usize> FitDerivalivesTrait<T, MAX_NPARAMS> for BazinFit<MAX_NPARAMS>
 where
     T: Float,
 {
-    fn derivatives(t: T, param: &[T; NPARAMS], jac: &mut [T; NPARAMS]) {
+    fn derivatives(t: T, param: &[T; MAX_NPARAMS], jac: &mut [T; MAX_NPARAMS]) {
         let x = Params {
             internal: param,
             external: Self::internal_to_dimensionless(param),
@@ -213,11 +221,11 @@ where
     }
 }
 
-impl<T> FitInitsBoundsTrait<T, NPARAMS> for BazinFit
+impl<T, const MAX_NPARAMS: usize> FitInitsBoundsTrait<T, MAX_NPARAMS> for BazinFit<MAX_NPARAMS>
 where
     T: Float,
 {
-    fn init_and_bounds_from_ts(&self, ts: &mut TimeSeries<T>) -> FitInitsBoundsArrays<NPARAMS> {
+    fn init_and_bounds_from_ts(&self, ts: &mut TimeSeries<T>) -> FitInitsBoundsArrays<MAX_NPARAMS> {
         match &self.inits_bounds {
             BazinInitsBounds::Default => BazinInitsBounds::default_from_ts(ts),
             BazinInitsBounds::Arrays(arrays) => arrays.as_ref().clone(),
@@ -228,12 +236,14 @@ where
     }
 }
 
-impl FitParametersOriginalDimLessTrait<NPARAMS> for BazinFit {
+impl<const MAX_NPARAMS: usize> FitParametersOriginalDimLessTrait<MAX_NPARAMS>
+    for BazinFit<MAX_NPARAMS>
+{
     fn orig_to_dimensionless(
         norm_data: &NormalizedData<f64>,
-        orig: &[f64; NPARAMS],
-    ) -> [f64; NPARAMS] {
-        array_vec!([f64; NPARAMS] =>
+        orig: &[f64; MAX_NPARAMS],
+    ) -> [f64; MAX_NPARAMS] {
+        array_vec!([f64; MAX_NPARAMS] =>
             norm_data.m_to_norm_scale(orig[0]), // A amplitude
             norm_data.m_to_norm(orig[1]),       // c baseline
             norm_data.t_to_norm(orig[2]),       // t_0 reference_time
@@ -245,9 +255,9 @@ impl FitParametersOriginalDimLessTrait<NPARAMS> for BazinFit {
 
     fn dimensionless_to_orig(
         norm_data: &NormalizedData<f64>,
-        norm: &[f64; NPARAMS],
-    ) -> [f64; NPARAMS] {
-        array_vec!([f64; NPARAMS] =>
+        norm: &[f64; MAX_NPARAMS],
+    ) -> [f64; MAX_NPARAMS] {
+        array_vec!([f64; MAX_NPARAMS] =>
             norm_data.m_to_orig_scale(norm[0]), // A amplitude
             norm_data.m_to_orig(norm[1]),       // c baseline
             norm_data.t_to_orig(norm[2]),       // t_0 reference_time
@@ -258,30 +268,34 @@ impl FitParametersOriginalDimLessTrait<NPARAMS> for BazinFit {
     }
 }
 
-impl<U> FitParametersInternalDimlessTrait<U, NPARAMS> for BazinFit
+impl<U, const MAX_NPARAMS: usize> FitParametersInternalDimlessTrait<U, MAX_NPARAMS>
+    for BazinFit<MAX_NPARAMS>
 where
     U: LikeFloat,
 {
-    fn dimensionless_to_internal(params: &[U; NPARAMS]) -> [U; NPARAMS] {
+    fn dimensionless_to_internal(params: &[U; MAX_NPARAMS]) -> [U; MAX_NPARAMS] {
         *params
     }
 
-    fn internal_to_dimensionless(params: &[U; NPARAMS]) -> [U; NPARAMS] {
-        [
+    fn internal_to_dimensionless(params: &[U; MAX_NPARAMS]) -> [U; MAX_NPARAMS] {
+        let real = [
             params[0].abs(),
             params[1],
             params[2],
             params[3].abs(),
             params[4].abs(),
-        ]
+        ];
+        std::array::from_fn(|i| real.get(i).copied().unwrap_or_else(U::zero))
     }
 }
 
-impl FitParametersInternalExternalTrait<NPARAMS> for BazinFit {
+impl<const MAX_NPARAMS: usize> FitParametersInternalExternalTrait<MAX_NPARAMS>
+    for BazinFit<MAX_NPARAMS>
+{
     fn jacobian_internal_to_external(
         norm_data: &NormalizedData<f64>,
-        internal: &[f64; NPARAMS],
-    ) -> [f64; NPARAMS] {
+        internal: &[f64; MAX_NPARAMS],
+    ) -> [f64; MAX_NPARAMS] {
         // The full transformation is: external = dimensionless_to_orig(internal_to_dimensionless(internal))
         // internal_to_dimensionless applies abs() to params[0], [3], [4]
         // dimensionless_to_orig scales by m_std (params 0,1) and t_std (params 2,3,4)
@@ -289,7 +303,7 @@ impl FitParametersInternalExternalTrait<NPARAMS> for BazinFit {
         // ∂|x|/∂x = sign(x), so the Jacobian is:
         let m_std = norm_data.m_std();
         let t_std = norm_data.t_std();
-        array_vec!([f64; NPARAMS] =>
+        array_vec!([f64; MAX_NPARAMS] =>
             internal[0].signum() * m_std, // A amplitude: |internal[0]| * m_std
             m_std,                        // B baseline: internal[1] * m_std + m_mean
             t_std,                        // t0: internal[2] * t_std + t_mean
@@ -300,17 +314,19 @@ impl FitParametersInternalExternalTrait<NPARAMS> for BazinFit {
     }
 }
 
-impl FitFeatureEvaluatorGettersTrait<NPARAMS> for BazinFit {
+impl<const MAX_NPARAMS: usize> FitFeatureEvaluatorGettersTrait<MAX_NPARAMS>
+    for BazinFit<MAX_NPARAMS>
+{
     fn get_algorithm(&self) -> &CurveFitAlgorithm {
         &self.algorithm
     }
 
-    fn ln_prior_from_ts<T: Float>(&self, ts: &mut TimeSeries<T>) -> LnPrior<NPARAMS> {
+    fn ln_prior_from_ts<T: Float>(&self, ts: &mut TimeSeries<T>) -> LnPrior<MAX_NPARAMS> {
         self.ln_prior.ln_prior_from_ts(ts)
     }
 }
 
-impl FeatureNamesDescriptionsTrait for BazinFit {
+impl<const MAX_NPARAMS: usize> FeatureNamesDescriptionsTrait for BazinFit<MAX_NPARAMS> {
     fn get_names(&self) -> Vec<&str> {
         vec![
             "bazin_fit_amplitude",
@@ -334,7 +350,7 @@ impl FeatureNamesDescriptionsTrait for BazinFit {
     }
 }
 
-impl<T> FeatureEvaluator<T> for BazinFit
+impl<T, const MAX_NPARAMS: usize> FeatureEvaluator<T> for BazinFit<MAX_NPARAMS>
 where
     T: Float,
 {
@@ -362,8 +378,10 @@ impl BazinInitsBounds {
     ) -> Self {
         Self::OptionArrays(OptionFitInitsBoundsArrays::new(init, lower, upper).into())
     }
+}
 
-    fn default_from_ts<T: Float>(ts: &mut TimeSeries<T>) -> FitInitsBoundsArrays<NPARAMS> {
+impl<const MAX_NPARAMS: usize> BazinInitsBounds<MAX_NPARAMS> {
+    fn default_from_ts<T: Float>(ts: &mut TimeSeries<T>) -> FitInitsBoundsArrays<MAX_NPARAMS> {
         let t_min: f64 = ts.t.get_min().value_into().unwrap();
         let t_max: f64 = ts.t.get_max().value_into().unwrap();
         let t_amplitude = t_max - t_min;
@@ -388,15 +406,17 @@ impl BazinInitsBounds {
         let (fall_lower, fall_upper) = (0.0, 10.0 * t_amplitude);
 
         FitInitsBoundsArrays {
-            init: array_vec!([f64; NPARAMS] => a_init, c_init, t0_init, rise_init, fall_init)
+            init: array_vec!([f64; MAX_NPARAMS] => a_init, c_init, t0_init, rise_init, fall_init)
                 .into_inner()
                 .into(),
-            lower: array_vec!([f64; NPARAMS] => a_lower, c_lower, t0_lower, rise_lower, fall_lower)
-                .into_inner()
-                .into(),
-            upper: array_vec!([f64; NPARAMS] => a_upper, c_upper, t0_upper, rise_upper, fall_upper)
-                .into_inner()
-                .into(),
+            lower:
+                array_vec!([f64; MAX_NPARAMS] => a_lower, c_lower, t0_lower, rise_lower, fall_lower)
+                    .into_inner()
+                    .into(),
+            upper:
+                array_vec!([f64; MAX_NPARAMS] => a_upper, c_upper, t0_upper, rise_upper, fall_upper)
+                    .into_inner()
+                    .into(),
         }
     }
 }
@@ -411,8 +431,10 @@ impl BazinLnPrior {
     pub fn fixed(ln_prior: LnPrior<NPARAMS>) -> Self {
         Self::Fixed(ln_prior.into())
     }
+}
 
-    pub fn ln_prior_from_ts<T: Float>(&self, _ts: &mut TimeSeries<T>) -> LnPrior<NPARAMS> {
+impl<const MAX_NPARAMS: usize> BazinLnPrior<MAX_NPARAMS> {
+    pub fn ln_prior_from_ts<T: Float>(&self, _ts: &mut TimeSeries<T>) -> LnPrior<MAX_NPARAMS> {
         match self {
             Self::Fixed(ln_prior) => ln_prior.as_ref().clone(),
         }
@@ -637,8 +659,8 @@ mod tests {
                 let result = bazin.eval(&mut ts).unwrap();
 
                 let t_model = Array1::linspace(t[0] - 1.0, t[t.len() - 1] + 1.0, 100);
-                let flux_model =
-                    t_model.mapv(|x| BazinFit::model(x, &result[..NPARAMS].try_into().unwrap()));
+                let params: [f64; NPARAMS] = result[..NPARAMS].try_into().unwrap();
+                let flux_model = t_model.mapv(|x| BazinFit::model(x, &params));
                 flux_model.mapv(|y| -2.5 * f64::log10(y / f0))
             })
             .collect();
@@ -693,6 +715,55 @@ mod tests {
             LnPrior::none(),
             BazinInitsBounds::Default,
         ));
+    }
+
+    /// BazinFit's own MAX_NPARAMS always defaults to NPARAMS in practice, so nothing else
+    /// here exercises MAX_NPARAMS > the real parameter count end-to-end through curve_fit.
+    /// This drives BazinFit<7> (two padding slots) through Ceres, which enforces bounds,
+    /// and checks that the padding slots (zero init, zero-width bounds, LnPrior1D::none())
+    /// don't perturb the fit compared to the default BazinFit<5>.
+    #[cfg(any(feature = "ceres-source", feature = "ceres-system"))]
+    #[test]
+    fn bazin_fit_max_nparams_padding_matches_default() {
+        let t = linspace(0.0, 100.0, 50);
+        let param_true = [1e4, 1e3, 30.0, 10.0, 30.0];
+        let model: Vec<_> = t.iter().map(|&x| BazinFit::model(x, &param_true)).collect();
+        let w = vec![1.0; t.len()];
+
+        let plain = BazinFit::new(
+            CeresCurveFit::default().into(),
+            LnPrior::none(),
+            BazinInitsBounds::Default,
+        );
+        let mut ts = TimeSeries::new(&t, &model, &w);
+        let plain_values = plain.eval(&mut ts).unwrap();
+
+        let padded: BazinFit<7> = BazinFit {
+            algorithm: CeresCurveFit::default().into(),
+            ln_prior: BazinLnPrior::Fixed(Box::new(LnPrior::none())),
+            inits_bounds: BazinInitsBounds::Default,
+        };
+        let mut ts = TimeSeries::new(&t, &model, &w);
+        let padded_values = padded.eval(&mut ts).unwrap();
+
+        // The 5 real fitted parameters must be unaffected by the 2 padding slots.
+        assert_eq!(padded_values.len(), plain_values.len());
+        assert_relative_eq!(&padded_values[..5], &plain_values[..5], max_relative = 1e-6);
+
+        // reduced_chi2 (the last value) is *not* expected to match: its degrees-of-freedom
+        // divisor uses the curve_fit ArrayVec's `.len()`, which `fit_eval!` always
+        // constructs fully populated (7 for BazinFit<7>) since nothing here distinguishes
+        // "real" from "padding" slots at that boundary yet. That distinction is future
+        // work for a variable-length Fit (e.g. Rainbow); BazinFit itself never needs it,
+        // since MAX_NPARAMS always equals the real count. The two chi2 values should
+        // differ by exactly the resulting (n - 5) / (n - 7) DOF ratio.
+        let n = t.len() as f64;
+        let expected_ratio = (n - 5.0) / (n - 7.0);
+        assert_relative_eq!(
+            padded_values[5] / plain_values[5],
+            expected_ratio,
+            max_relative = 1e-6
+        );
     }
 
     check_fit_jacobian!(BazinFit);

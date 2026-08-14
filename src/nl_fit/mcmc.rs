@@ -12,6 +12,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt::Debug;
 use std::rc::Rc;
+use tinyvec::ArrayVec;
 
 /// MCMC sampler for non-linear least squares
 ///
@@ -59,22 +60,26 @@ impl Default for McmcCurveFit {
 }
 
 impl CurveFitTrait for McmcCurveFit {
-    fn curve_fit<F, DF, LP, const NPARAMS: usize>(
+    fn curve_fit<F, DF, LP, const MAX_NPARAMS: usize>(
         &self,
         ts: Rc<Data<f64>>,
-        x0: &[f64; NPARAMS],
-        bounds: (&[f64; NPARAMS], &[f64; NPARAMS]),
+        x0: &ArrayVec<[f64; MAX_NPARAMS]>,
+        bounds: (&ArrayVec<[f64; MAX_NPARAMS]>, &ArrayVec<[f64; MAX_NPARAMS]>),
         model: F,
         derivatives: DF,
         ln_prior: LP,
-    ) -> CurveFitResult<f64, NPARAMS>
+    ) -> CurveFitResult<f64, MAX_NPARAMS>
     where
-        F: 'static + Clone + Fn(f64, &[f64; NPARAMS]) -> f64,
-        DF: 'static + Clone + Fn(f64, &[f64; NPARAMS], &mut [f64; NPARAMS]),
-        LP: LnPriorEvaluator<NPARAMS>,
+        F: 'static + Clone + Fn(f64, &[f64; MAX_NPARAMS]) -> f64,
+        DF: 'static + Clone + Fn(f64, &[f64; MAX_NPARAMS], &mut [f64; MAX_NPARAMS]),
+        LP: LnPriorEvaluator<MAX_NPARAMS>,
     {
+        let real_nparams = x0.len();
+        let x0_arr = x0.as_inner();
+        let bounds_arr = (bounds.0.as_inner(), bounds.1.as_inner());
+
         const NWALKERS_PER_DIMENSION: usize = 4;
-        let nwalkers = NWALKERS_PER_DIMENSION * NPARAMS;
+        let nwalkers = NWALKERS_PER_DIMENSION * MAX_NPARAMS;
         let nsamples = ts.t.len();
 
         let lnlike = {
@@ -100,8 +105,8 @@ impl CurveFitTrait for McmcCurveFit {
             }
         };
 
-        let x0_f32: [_; NPARAMS] = slice_to_array(x0);
-        let bounds_f32 = (slice_to_array(bounds.0), slice_to_array(bounds.1));
+        let x0_f32: [_; MAX_NPARAMS] = slice_to_array(x0_arr);
+        let bounds_f32 = (slice_to_array(bounds_arr.0), slice_to_array(bounds_arr.1));
 
         let initial_guesses = generate_initial_guesses(
             nwalkers,
@@ -116,7 +121,7 @@ impl CurveFitTrait for McmcCurveFit {
             lower: &bounds_f32.0,
             upper: &bounds_f32.1,
         };
-        let mut sampler = EnsembleSampler::new(nwalkers, NPARAMS, &emcee_model).unwrap();
+        let mut sampler = EnsembleSampler::new(nwalkers, MAX_NPARAMS, &emcee_model).unwrap();
         sampler.seed(&[]);
 
         let (best_x, best_lnprob) = {
@@ -137,19 +142,20 @@ impl CurveFitTrait for McmcCurveFit {
                 f64::from(best_lnprob),
             )
         };
+        let best_x: [f64; MAX_NPARAMS] = best_x.try_into().unwrap();
 
         match self.fine_tuning_algorithm.as_ref() {
             Some(algo) => algo.curve_fit(
                 ts,
-                &best_x.try_into().unwrap(),
+                &ArrayVec::from(best_x),
                 bounds,
                 model,
                 derivatives,
                 ln_prior,
             ),
             None => CurveFitResult {
-                x: best_x.try_into().unwrap(),
-                reduced_chi2: -best_lnprob / ((nsamples - NPARAMS) as f64),
+                x: best_x,
+                reduced_chi2: -best_lnprob / ((nsamples - real_nparams) as f64),
                 success: true,
             },
         }
@@ -157,12 +163,12 @@ impl CurveFitTrait for McmcCurveFit {
 }
 
 #[inline]
-fn slice_to_array<T, U, const NPARAMS: usize>(sl: &[T]) -> [U; NPARAMS]
+fn slice_to_array<T, U, const MAX_NPARAMS: usize>(sl: &[T]) -> [U; MAX_NPARAMS]
 where
     T: Float,
     U: Float,
 {
-    let mut array = [U::zero(); NPARAMS];
+    let mut array = [U::zero(); MAX_NPARAMS];
     for (input, output) in sl.iter().zip_eq(array.iter_mut()) {
         *output = num_traits::cast::cast(*input).unwrap();
     }
@@ -170,10 +176,10 @@ where
 }
 
 #[inline]
-fn generate_initial_guesses<R, const NPARAMS: usize>(
+fn generate_initial_guesses<R, const MAX_NPARAMS: usize>(
     nwalkers: usize,
-    x0: &[f32; NPARAMS],
-    bounds: (&[f32; NPARAMS], &[f32; NPARAMS]),
+    x0: &[f32; MAX_NPARAMS],
+    bounds: (&[f32; MAX_NPARAMS], &[f32; MAX_NPARAMS]),
     rng: &mut R,
 ) -> Vec<Guess>
 where
@@ -221,14 +227,14 @@ where
         .collect()
 }
 
-struct EmceeModel<'b, F, LP, const NPARAMS: usize> {
+struct EmceeModel<'b, F, LP, const MAX_NPARAMS: usize> {
     ln_like: F,
     ln_prior: LP,
-    lower: &'b [f32; NPARAMS],
-    upper: &'b [f32; NPARAMS],
+    lower: &'b [f32; MAX_NPARAMS],
+    upper: &'b [f32; MAX_NPARAMS],
 }
 
-impl<F, LP, const NPARAMS: usize> Prob for EmceeModel<'_, F, LP, NPARAMS>
+impl<F, LP, const MAX_NPARAMS: usize> Prob for EmceeModel<'_, F, LP, MAX_NPARAMS>
 where
     F: Fn(&Guess) -> f32,
     LP: Fn(&Guess) -> f32,

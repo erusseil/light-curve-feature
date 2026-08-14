@@ -94,7 +94,9 @@ impl VillarFit {
     pub const fn doc() -> &'static str {
         DOC
     }
+}
 
+impl<const MAX_NPARAMS: usize> VillarFit<MAX_NPARAMS> {
     fn nu_to_b<U>(nu: U) -> U
     where
         U: LikeFloat,
@@ -122,7 +124,6 @@ impl Default for VillarFit {
 
 lazy_info!(
     VILLAR_FIT_INFO,
-    VillarFit,
     size: NPARAMS + 1,
     min_ts_length: NPARAMS + 1,
     t_required: true,
@@ -132,12 +133,18 @@ lazy_info!(
     variability_required: true,
 );
 
-impl<T, U> FitModelTrait<T, U, NPARAMS> for VillarFit
+impl<const MAX_NPARAMS: usize> EvaluatorInfoTrait for VillarFit<MAX_NPARAMS> {
+    fn get_info(&self) -> &EvaluatorInfo {
+        &VILLAR_FIT_INFO
+    }
+}
+
+impl<T, U, const MAX_NPARAMS: usize> FitModelTrait<T, U, MAX_NPARAMS> for VillarFit<MAX_NPARAMS>
 where
     T: Float + Into<U>,
     U: LikeFloat,
 {
-    fn model(t: T, param: &[U; NPARAMS]) -> U {
+    fn model(t: T, param: &[U; MAX_NPARAMS]) -> U {
         let t: U = t.into();
         let x = Params {
             internal: param,
@@ -147,13 +154,16 @@ where
     }
 }
 
-impl<T> FitFunctionTrait<T, NPARAMS> for VillarFit where T: Float {}
+impl<T, const MAX_NPARAMS: usize> FitFunctionTrait<T, MAX_NPARAMS> for VillarFit<MAX_NPARAMS> where
+    T: Float
+{
+}
 
-impl<T> FitDerivalivesTrait<T, NPARAMS> for VillarFit
+impl<T, const MAX_NPARAMS: usize> FitDerivalivesTrait<T, MAX_NPARAMS> for VillarFit<MAX_NPARAMS>
 where
     T: Float,
 {
-    fn derivatives(t: T, param: &[T; NPARAMS], jac: &mut [T; NPARAMS]) {
+    fn derivatives(t: T, param: &[T; MAX_NPARAMS], jac: &mut [T; MAX_NPARAMS]) {
         let x = Params {
             internal: param,
             external: Self::internal_to_dimensionless(param),
@@ -207,11 +217,11 @@ where
     }
 }
 
-impl<T> FitInitsBoundsTrait<T, NPARAMS> for VillarFit
+impl<T, const MAX_NPARAMS: usize> FitInitsBoundsTrait<T, MAX_NPARAMS> for VillarFit<MAX_NPARAMS>
 where
     T: Float,
 {
-    fn init_and_bounds_from_ts(&self, ts: &mut TimeSeries<T>) -> FitInitsBoundsArrays<NPARAMS> {
+    fn init_and_bounds_from_ts(&self, ts: &mut TimeSeries<T>) -> FitInitsBoundsArrays<MAX_NPARAMS> {
         match &self.inits_bounds {
             VillarInitsBounds::Default => VillarInitsBounds::default_from_ts(ts),
             VillarInitsBounds::Arrays(arrays) => arrays.as_ref().clone(),
@@ -222,12 +232,14 @@ where
     }
 }
 
-impl FitParametersOriginalDimLessTrait<NPARAMS> for VillarFit {
+impl<const MAX_NPARAMS: usize> FitParametersOriginalDimLessTrait<MAX_NPARAMS>
+    for VillarFit<MAX_NPARAMS>
+{
     fn orig_to_dimensionless(
         norm_data: &NormalizedData<f64>,
-        orig: &[f64; NPARAMS],
-    ) -> [f64; NPARAMS] {
-        array_vec!([f64; NPARAMS] =>
+        orig: &[f64; MAX_NPARAMS],
+    ) -> [f64; MAX_NPARAMS] {
+        array_vec!([f64; MAX_NPARAMS] =>
             norm_data.m_to_norm_scale(orig[0]), // A amplitude
             norm_data.m_to_norm(orig[1]),       // c baseline
             norm_data.t_to_norm(orig[2]),       // t_0 reference time
@@ -241,9 +253,9 @@ impl FitParametersOriginalDimLessTrait<NPARAMS> for VillarFit {
 
     fn dimensionless_to_orig(
         norm_data: &NormalizedData<f64>,
-        norm: &[f64; NPARAMS],
-    ) -> [f64; NPARAMS] {
-        array_vec!([f64; NPARAMS] =>
+        norm: &[f64; MAX_NPARAMS],
+    ) -> [f64; MAX_NPARAMS] {
+        array_vec!([f64; MAX_NPARAMS] =>
             norm_data.m_to_orig_scale(norm[0]), // A amplitude
             norm_data.m_to_orig(norm[1]),       // c baseline
             norm_data.t_to_orig(norm[2]),       // t_0 reference time
@@ -256,12 +268,13 @@ impl FitParametersOriginalDimLessTrait<NPARAMS> for VillarFit {
     }
 }
 
-impl<U> FitParametersInternalDimlessTrait<U, NPARAMS> for VillarFit
+impl<U, const MAX_NPARAMS: usize> FitParametersInternalDimlessTrait<U, MAX_NPARAMS>
+    for VillarFit<MAX_NPARAMS>
 where
     U: LikeFloat,
 {
-    fn dimensionless_to_internal(params: &[U; NPARAMS]) -> [U; NPARAMS] {
-        [
+    fn dimensionless_to_internal(params: &[U; MAX_NPARAMS]) -> [U; MAX_NPARAMS] {
+        let real = [
             params[0],
             params[1],
             params[2],
@@ -269,11 +282,12 @@ where
             params[4],
             Self::nu_to_b(params[5]),
             params[6],
-        ]
+        ];
+        std::array::from_fn(|i| real.get(i).copied().unwrap_or_else(U::zero))
     }
 
-    fn internal_to_dimensionless(params: &[U; NPARAMS]) -> [U; NPARAMS] {
-        [
+    fn internal_to_dimensionless(params: &[U; MAX_NPARAMS]) -> [U; MAX_NPARAMS] {
+        let real = [
             params[0].abs(),
             params[1],
             params[2],
@@ -281,15 +295,18 @@ where
             params[4].abs(),
             Self::b_to_nu(params[5]),
             params[6].abs(),
-        ]
+        ];
+        std::array::from_fn(|i| real.get(i).copied().unwrap_or_else(U::zero))
     }
 }
 
-impl FitParametersInternalExternalTrait<NPARAMS> for VillarFit {
+impl<const MAX_NPARAMS: usize> FitParametersInternalExternalTrait<MAX_NPARAMS>
+    for VillarFit<MAX_NPARAMS>
+{
     fn jacobian_internal_to_external(
         norm_data: &NormalizedData<f64>,
-        internal: &[f64; NPARAMS],
-    ) -> [f64; NPARAMS] {
+        internal: &[f64; MAX_NPARAMS],
+    ) -> [f64; MAX_NPARAMS] {
         // The full transformation is: external = dimensionless_to_orig(internal_to_dimensionless(internal))
         //
         // internal_to_dimensionless:
@@ -308,7 +325,7 @@ impl FitParametersInternalExternalTrait<NPARAMS> for VillarFit {
         let nu = Self::b_to_nu(internal[5]);
         let d_nu_d_b = (1.0 - nu.powi(2)) * internal[5].signum();
 
-        array_vec!([f64; NPARAMS] =>
+        array_vec!([f64; MAX_NPARAMS] =>
             internal[0].signum() * m_std, // A amplitude: |internal[0]| * m_std
             m_std,                        // c baseline: internal[1] * m_std + m_mean
             t_std,                        // t0: internal[2] * t_std + t_mean
@@ -321,17 +338,19 @@ impl FitParametersInternalExternalTrait<NPARAMS> for VillarFit {
     }
 }
 
-impl FitFeatureEvaluatorGettersTrait<NPARAMS> for VillarFit {
+impl<const MAX_NPARAMS: usize> FitFeatureEvaluatorGettersTrait<MAX_NPARAMS>
+    for VillarFit<MAX_NPARAMS>
+{
     fn get_algorithm(&self) -> &CurveFitAlgorithm {
         &self.algorithm
     }
 
-    fn ln_prior_from_ts<T: Float>(&self, ts: &mut TimeSeries<T>) -> LnPrior<NPARAMS> {
+    fn ln_prior_from_ts<T: Float>(&self, ts: &mut TimeSeries<T>) -> LnPrior<MAX_NPARAMS> {
         self.ln_prior.ln_prior_from_ts(ts)
     }
 }
 
-impl FeatureNamesDescriptionsTrait for VillarFit {
+impl<const MAX_NPARAMS: usize> FeatureNamesDescriptionsTrait for VillarFit<MAX_NPARAMS> {
     fn get_names(&self) -> Vec<&str> {
         vec![
             "villar_fit_amplitude",
@@ -359,19 +378,19 @@ impl FeatureNamesDescriptionsTrait for VillarFit {
     }
 }
 
-impl<T> FeatureEvaluator<T> for VillarFit
+impl<T, const MAX_NPARAMS: usize> FeatureEvaluator<T> for VillarFit<MAX_NPARAMS>
 where
     T: Float,
 {
     fit_eval!();
 }
 
-struct Params<'a, T> {
-    internal: &'a [T; NPARAMS],
-    external: [T; NPARAMS],
+struct Params<'a, T, const MAX_NPARAMS: usize> {
+    internal: &'a [T; MAX_NPARAMS],
+    external: [T; MAX_NPARAMS],
 }
 
-impl<T> Params<'_, T>
+impl<T, const MAX_NPARAMS: usize> Params<'_, T, MAX_NPARAMS>
 where
     T: LikeFloat,
 {
@@ -492,8 +511,10 @@ impl VillarInitsBounds {
     ) -> Self {
         Self::OptionArrays(OptionFitInitsBoundsArrays::new(init, lower, upper).into())
     }
+}
 
-    fn default_from_ts<T: Float>(ts: &mut TimeSeries<T>) -> FitInitsBoundsArrays<NPARAMS> {
+impl<const MAX_NPARAMS: usize> VillarInitsBounds<MAX_NPARAMS> {
+    fn default_from_ts<T: Float>(ts: &mut TimeSeries<T>) -> FitInitsBoundsArrays<MAX_NPARAMS> {
         let t_min: f64 = ts.t.get_min().value_into().unwrap();
         let t_max: f64 = ts.t.get_max().value_into().unwrap();
         let t_amplitude = t_max - t_min;
@@ -525,17 +546,17 @@ impl VillarInitsBounds {
         let (gamma_lower, gamma_upper) = (0.0, 10.0 * t_amplitude);
 
         FitInitsBoundsArrays {
-            init: array_vec!([f64; NPARAMS] =>
+            init: array_vec!([f64; MAX_NPARAMS] =>
                 a_init, c_init, t0_init, tau_rise_init, tau_fall_init, nu_init, gamma_init,
             )
             .into_inner()
             .into(),
-            lower: array_vec!([f64; NPARAMS] =>
+            lower: array_vec!([f64; MAX_NPARAMS] =>
                 a_lower, c_lower, t0_lower, tau_rise_lower, tau_fall_lower, nu_lower, gamma_lower,
             )
             .into_inner()
             .into(),
-            upper: array_vec!([f64; NPARAMS] =>
+            upper: array_vec!([f64; MAX_NPARAMS] =>
                 a_upper, c_upper, t0_upper, tau_rise_upper, tau_fall_upper, nu_upper, gamma_upper,
             )
             .into_inner()
@@ -572,8 +593,10 @@ impl VillarLnPrior {
             min_amplitude: NotNan::new(min_flux).expect("min_flux must not be NaN"),
         }
     }
+}
 
-    pub fn ln_prior_from_ts<T: Float>(&self, ts: &mut TimeSeries<T>) -> LnPrior<NPARAMS> {
+impl<const MAX_NPARAMS: usize> VillarLnPrior<MAX_NPARAMS> {
+    pub fn ln_prior_from_ts<T: Float>(&self, ts: &mut TimeSeries<T>) -> LnPrior<MAX_NPARAMS> {
         match self {
             Self::Fixed(ln_prior) => ln_prior.as_ref().clone(),
             Self::Hosseinzadeh2020 {
@@ -587,7 +610,7 @@ impl VillarLnPrior {
                 let day = day.into_inner();
                 let min_amplitude = min_amplitude.into_inner();
 
-                LnPrior::ind_components([
+                let real = [
                     LnPrior1D::log_uniform(min_amplitude, 100.0 * m_amplitude), // amplitude
                     LnPrior1D::none(), // offset, not used in the original paper
                     LnPrior1D::uniform(t_peak - 50.0 * day, t_peak + 300.0 * day), // reference time
@@ -598,7 +621,10 @@ impl VillarLnPrior {
                         (2.0, LnPrior1D::normal(5.0 * day, 5.0 * day)),
                         (1.0, LnPrior1D::normal(60.0 * day, 30.0 * day)),
                     ]), // plateau duration
-                ])
+                ];
+                LnPrior::ind_components(std::array::from_fn(|i| {
+                    real.get(i).cloned().unwrap_or_else(LnPrior1D::none)
+                }))
             }
         }
     }
@@ -660,7 +686,10 @@ mod tests {
         let param_true = [1e4, 1e3, 20.0, 5.0, 30.0, 0.3, 30.0];
 
         let t = linspace(0.0, 100.0, N);
-        let model: Vec<_> = t.iter().map(|&x| VillarFit::f(x, &param_true)).collect();
+        let model: Vec<_> = t
+            .iter()
+            .map(|&x| VillarFit::<NPARAMS>::f(x, &param_true))
+            .collect();
         let m: Vec<_> = model
             .iter()
             .map(|&y| {

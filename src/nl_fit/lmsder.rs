@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use std::cell::RefCell;
 use std::rc::Rc;
+use tinyvec::ArrayVec;
 
 /// LMSDER GSL non-linear least-squares wrapper
 ///
@@ -50,20 +51,23 @@ impl Default for LmsderCurveFit {
 }
 
 impl CurveFitTrait for LmsderCurveFit {
-    fn curve_fit<F, DF, LP, const NPARAMS: usize>(
+    fn curve_fit<F, DF, LP, const MAX_NPARAMS: usize>(
         &self,
         ts: Rc<Data<f64>>,
-        x0: &[f64; NPARAMS],
-        _bounds: (&[f64; NPARAMS], &[f64; NPARAMS]),
+        x0: &ArrayVec<[f64; MAX_NPARAMS]>,
+        _bounds: (&ArrayVec<[f64; MAX_NPARAMS]>, &ArrayVec<[f64; MAX_NPARAMS]>),
         model: F,
         derivatives: DF,
         _ln_prior: LP,
-    ) -> CurveFitResult<f64, NPARAMS>
+    ) -> CurveFitResult<f64, MAX_NPARAMS>
     where
-        F: 'static + Clone + Fn(f64, &[f64; NPARAMS]) -> f64,
-        DF: 'static + Clone + Fn(f64, &[f64; NPARAMS], &mut [f64; NPARAMS]),
-        LP: LnPriorEvaluator<NPARAMS>,
+        F: 'static + Clone + Fn(f64, &[f64; MAX_NPARAMS]) -> f64,
+        DF: 'static + Clone + Fn(f64, &[f64; MAX_NPARAMS], &mut [f64; MAX_NPARAMS]),
+        LP: LnPriorEvaluator<MAX_NPARAMS>,
     {
+        let real_nparams = x0.len();
+        let x0 = x0.as_inner();
+
         let f = {
             let ts = ts.clone();
             move |param: VectorF64, mut residual: VectorF64| {
@@ -82,7 +86,7 @@ impl CurveFitTrait for LmsderCurveFit {
             let ts = ts.clone();
             move |param: VectorF64, mut jacobian: MatrixF64| {
                 let param = param.as_slice().unwrap().try_into().unwrap();
-                let mut buffer = [0.0; NPARAMS];
+                let mut buffer = [0.0; MAX_NPARAMS];
                 Zip::indexed(&ts.t)
                     .and(&ts.inv_err)
                     .for_each(|i, &t, &inv_err| {
@@ -95,18 +99,18 @@ impl CurveFitTrait for LmsderCurveFit {
             }
         };
 
-        let mut problem = NlsProblem::from_f_df(ts.t.len(), NPARAMS, f, df);
+        let mut problem = NlsProblem::from_f_df(ts.t.len(), MAX_NPARAMS, f, df);
         problem.max_iter = self.niterations;
         let result = problem.solve(VectorF64::from_slice(x0).unwrap());
         let x = {
             let x = result.x();
-            let x: &[_; NPARAMS] = x.as_slice().unwrap().try_into().unwrap();
+            let x: &[_; MAX_NPARAMS] = x.as_slice().unwrap().try_into().unwrap();
             *x
         };
 
         CurveFitResult {
             x,
-            reduced_chi2: result.loss() / ((ts.t.len() - NPARAMS) as f64),
+            reduced_chi2: result.loss() / ((ts.t.len() - real_nparams) as f64),
             success: result.status == Value::Success,
         }
     }

@@ -12,11 +12,11 @@ use std::fmt::Debug;
 /// This trait is implemented by types that can evaluate ln(prior) for a given set of parameters.
 /// Unlike [LnPriorTrait], this trait does not require serialization, making it suitable for
 /// use with closures and other non-serializable types.
-pub trait LnPriorEvaluator<const NPARAMS: usize>: Clone {
+pub trait LnPriorEvaluator<const MAX_NPARAMS: usize>: Clone {
     /// Evaluate the natural logarithm of the prior at params
     ///
     /// If `jac` is `Some`, the jacobian (gradient) d(ln_prior)/d(params) is also computed and stored in it.
-    fn ln_prior(&self, params: &[f64; NPARAMS], jac: Option<&mut [f64; NPARAMS]>) -> f64;
+    fn ln_prior(&self, params: &[f64; MAX_NPARAMS], jac: Option<&mut [f64; MAX_NPARAMS]>) -> f64;
 }
 
 /// Trait for serializable prior evaluators
@@ -28,22 +28,22 @@ pub trait LnPriorEvaluator<const NPARAMS: usize>: Clone {
 /// or temporary prior objects). Use this trait when you need to serialize the prior
 /// configuration.
 #[enum_dispatch]
-pub trait LnPriorTrait<const NPARAMS: usize>:
-    LnPriorEvaluator<NPARAMS> + Debug + Serialize + DeserializeOwned
+pub trait LnPriorTrait<const MAX_NPARAMS: usize>:
+    LnPriorEvaluator<MAX_NPARAMS> + Debug + Serialize + DeserializeOwned
 {
 }
 
 /// Natural logarithm of prior for non-linear curve-fit problem
-#[enum_dispatch(LnPriorTrait<NPARAMS>)]
+#[enum_dispatch(LnPriorTrait<MAX_NPARAMS>)]
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum LnPrior<const NPARAMS: usize> {
+pub enum LnPrior<const MAX_NPARAMS: usize> {
     None(NoneLnPrior),
-    IndComponents(IndComponentsLnPrior<NPARAMS>),
+    IndComponents(IndComponentsLnPrior<MAX_NPARAMS>),
 }
 
-impl<const NPARAMS: usize> LnPriorEvaluator<NPARAMS> for LnPrior<NPARAMS> {
-    fn ln_prior(&self, params: &[f64; NPARAMS], jac: Option<&mut [f64; NPARAMS]>) -> f64 {
+impl<const MAX_NPARAMS: usize> LnPriorEvaluator<MAX_NPARAMS> for LnPrior<MAX_NPARAMS> {
+    fn ln_prior(&self, params: &[f64; MAX_NPARAMS], jac: Option<&mut [f64; MAX_NPARAMS]>) -> f64 {
         match self {
             LnPrior::None(p) => p.ln_prior(params, jac),
             LnPrior::IndComponents(p) => p.ln_prior(params, jac),
@@ -51,39 +51,39 @@ impl<const NPARAMS: usize> LnPriorEvaluator<NPARAMS> for LnPrior<NPARAMS> {
     }
 }
 
-impl<const NPARAMS: usize> LnPrior<NPARAMS> {
+impl<const MAX_NPARAMS: usize> LnPrior<MAX_NPARAMS> {
     pub fn none() -> Self {
         NoneLnPrior {}.into()
     }
 
-    pub fn ind_components(components: [LnPrior1D; NPARAMS]) -> Self {
+    pub fn ind_components(components: [LnPrior1D; MAX_NPARAMS]) -> Self {
         IndComponentsLnPrior { components }.into()
     }
 
-    pub fn into_func(self) -> impl 'static + Clone + Fn(&[f64; NPARAMS]) -> f64 {
+    pub fn into_func(self) -> impl 'static + Clone + Fn(&[f64; MAX_NPARAMS]) -> f64 {
         move |params| self.ln_prior(params, None)
     }
 
     pub fn into_func_with_transformation<'a, F>(
         self,
         transform: F,
-    ) -> impl 'a + Clone + Fn(&[f64; NPARAMS]) -> f64
+    ) -> impl 'a + Clone + Fn(&[f64; MAX_NPARAMS]) -> f64
     where
-        F: 'a + Clone + Fn(&[f64; NPARAMS]) -> [f64; NPARAMS],
+        F: 'a + Clone + Fn(&[f64; MAX_NPARAMS]) -> [f64; MAX_NPARAMS],
     {
         move |params| self.ln_prior(&transform(params), None)
     }
 
-    pub fn as_func(&self) -> impl '_ + Fn(&[f64; NPARAMS]) -> f64 {
+    pub fn as_func(&self) -> impl '_ + Fn(&[f64; MAX_NPARAMS]) -> f64 {
         |params| self.ln_prior(params, None)
     }
 
     pub fn as_func_with_transformation<'a, F>(
         &'a self,
         transform: F,
-    ) -> impl 'a + Clone + Fn(&[f64; NPARAMS]) -> f64
+    ) -> impl 'a + Clone + Fn(&[f64; MAX_NPARAMS]) -> f64
     where
-        F: 'a + Clone + Fn(&[f64; NPARAMS]) -> [f64; NPARAMS],
+        F: 'a + Clone + Fn(&[f64; MAX_NPARAMS]) -> [f64; MAX_NPARAMS],
     {
         move |params| self.ln_prior(&transform(params), None)
     }
@@ -96,9 +96,9 @@ impl<const NPARAMS: usize> LnPrior<NPARAMS> {
     pub fn with_fit_parameters_transformation<'a, T>(
         &'a self,
         norm_data: &'a NormalizedData<f64>,
-    ) -> TransformedLnPrior<'a, T, NPARAMS>
+    ) -> TransformedLnPrior<'a, T, MAX_NPARAMS>
     where
-        T: crate::nl_fit::evaluator::FitParametersInternalExternalTrait<NPARAMS>,
+        T: crate::nl_fit::evaluator::FitParametersInternalExternalTrait<MAX_NPARAMS>,
     {
         TransformedLnPrior {
             prior: self.clone(),
@@ -111,8 +111,8 @@ impl<const NPARAMS: usize> LnPrior<NPARAMS> {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq, Hash)]
 pub struct NoneLnPrior {}
 
-impl<const NPARAMS: usize> LnPriorEvaluator<NPARAMS> for NoneLnPrior {
-    fn ln_prior(&self, _params: &[f64; NPARAMS], jac: Option<&mut [f64; NPARAMS]>) -> f64 {
+impl<const MAX_NPARAMS: usize> LnPriorEvaluator<MAX_NPARAMS> for NoneLnPrior {
+    fn ln_prior(&self, _params: &[f64; MAX_NPARAMS], jac: Option<&mut [f64; MAX_NPARAMS]>) -> f64 {
         if let Some(j) = jac {
             j.iter_mut().for_each(|x| *x = 0.0);
         }
@@ -120,19 +120,19 @@ impl<const NPARAMS: usize> LnPriorEvaluator<NPARAMS> for NoneLnPrior {
     }
 }
 
-impl<const NPARAMS: usize> LnPriorTrait<NPARAMS> for NoneLnPrior {}
+impl<const MAX_NPARAMS: usize> LnPriorTrait<MAX_NPARAMS> for NoneLnPrior {}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(
     into = "IndComponentsLnPriorSerde",
     try_from = "IndComponentsLnPriorSerde"
 )]
-pub struct IndComponentsLnPrior<const NPARAMS: usize> {
-    pub components: [LnPrior1D; NPARAMS],
+pub struct IndComponentsLnPrior<const MAX_NPARAMS: usize> {
+    pub components: [LnPrior1D; MAX_NPARAMS],
 }
 
-impl<const NPARAMS: usize> LnPriorEvaluator<NPARAMS> for IndComponentsLnPrior<NPARAMS> {
-    fn ln_prior(&self, params: &[f64; NPARAMS], jac: Option<&mut [f64; NPARAMS]>) -> f64 {
+impl<const MAX_NPARAMS: usize> LnPriorEvaluator<MAX_NPARAMS> for IndComponentsLnPrior<MAX_NPARAMS> {
+    fn ln_prior(&self, params: &[f64; MAX_NPARAMS], jac: Option<&mut [f64; MAX_NPARAMS]>) -> f64 {
         let mut total_ln_prior = 0.0;
 
         if let Some(jac) = jac {
@@ -156,9 +156,9 @@ impl<const NPARAMS: usize> LnPriorEvaluator<NPARAMS> for IndComponentsLnPrior<NP
     }
 }
 
-impl<const NPARAMS: usize> LnPriorTrait<NPARAMS> for IndComponentsLnPrior<NPARAMS> {}
+impl<const MAX_NPARAMS: usize> LnPriorTrait<MAX_NPARAMS> for IndComponentsLnPrior<MAX_NPARAMS> {}
 
-impl<const NPARAMS: usize> JsonSchema for IndComponentsLnPrior<NPARAMS> {
+impl<const MAX_NPARAMS: usize> JsonSchema for IndComponentsLnPrior<MAX_NPARAMS> {
     fn is_referenceable() -> bool {
         false
     }
@@ -178,15 +178,19 @@ struct IndComponentsLnPriorSerde {
     components: Vec<LnPrior1D>,
 }
 
-impl<const NPARAMS: usize> From<IndComponentsLnPrior<NPARAMS>> for IndComponentsLnPriorSerde {
-    fn from(value: IndComponentsLnPrior<NPARAMS>) -> Self {
+impl<const MAX_NPARAMS: usize> From<IndComponentsLnPrior<MAX_NPARAMS>>
+    for IndComponentsLnPriorSerde
+{
+    fn from(value: IndComponentsLnPrior<MAX_NPARAMS>) -> Self {
         Self {
             components: value.components.into(),
         }
     }
 }
 
-impl<const NPARAMS: usize> TryFrom<IndComponentsLnPriorSerde> for IndComponentsLnPrior<NPARAMS> {
+impl<const MAX_NPARAMS: usize> TryFrom<IndComponentsLnPriorSerde>
+    for IndComponentsLnPrior<MAX_NPARAMS>
+{
     type Error = &'static str;
 
     fn try_from(value: IndComponentsLnPriorSerde) -> Result<Self, Self::Error> {
@@ -209,18 +213,18 @@ impl<const NPARAMS: usize> TryFrom<IndComponentsLnPriorSerde> for IndComponentsL
 /// Note: This type stores a reference to `NormalizedData` which is runtime data, so it cannot
 /// be serialized. However, the prior itself can be serialized separately.
 #[derive(Debug)]
-pub struct TransformedLnPrior<'a, T, const NPARAMS: usize>
+pub struct TransformedLnPrior<'a, T, const MAX_NPARAMS: usize>
 where
-    T: crate::nl_fit::evaluator::FitParametersInternalExternalTrait<NPARAMS>,
+    T: crate::nl_fit::evaluator::FitParametersInternalExternalTrait<MAX_NPARAMS>,
 {
-    prior: LnPrior<NPARAMS>,
+    prior: LnPrior<MAX_NPARAMS>,
     norm_data: &'a NormalizedData<f64>,
     _phantom: std::marker::PhantomData<T>,
 }
 
-impl<'a, T, const NPARAMS: usize> Clone for TransformedLnPrior<'a, T, NPARAMS>
+impl<'a, T, const MAX_NPARAMS: usize> Clone for TransformedLnPrior<'a, T, MAX_NPARAMS>
 where
-    T: crate::nl_fit::evaluator::FitParametersInternalExternalTrait<NPARAMS>,
+    T: crate::nl_fit::evaluator::FitParametersInternalExternalTrait<MAX_NPARAMS>,
 {
     fn clone(&self) -> Self {
         Self {
@@ -231,11 +235,12 @@ where
     }
 }
 
-impl<'a, T, const NPARAMS: usize> LnPriorEvaluator<NPARAMS> for TransformedLnPrior<'a, T, NPARAMS>
+impl<'a, T, const MAX_NPARAMS: usize> LnPriorEvaluator<MAX_NPARAMS>
+    for TransformedLnPrior<'a, T, MAX_NPARAMS>
 where
-    T: crate::nl_fit::evaluator::FitParametersInternalExternalTrait<NPARAMS>,
+    T: crate::nl_fit::evaluator::FitParametersInternalExternalTrait<MAX_NPARAMS>,
 {
-    fn ln_prior(&self, params: &[f64; NPARAMS], jac: Option<&mut [f64; NPARAMS]>) -> f64 {
+    fn ln_prior(&self, params: &[f64; MAX_NPARAMS], jac: Option<&mut [f64; MAX_NPARAMS]>) -> f64 {
         let transformed = T::convert_to_external(self.norm_data, params);
 
         match jac {

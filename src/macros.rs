@@ -147,8 +147,11 @@ macro_rules! fit_eval {
                     x, reduced_chi2, ..
                 } = self.get_algorithm().curve_fit(
                     norm_data.data.clone(),
-                    &x0,
-                    (&lower, &upper),
+                    &tinyvec::ArrayVec::from(x0),
+                    (
+                        &tinyvec::ArrayVec::from(lower),
+                        &tinyvec::ArrayVec::from(upper),
+                    ),
                     Self::model,
                     Self::derivatives,
                     self.ln_prior_from_ts(ts)
@@ -156,8 +159,13 @@ macro_rules! fit_eval {
                 );
                 let result =
                     Self::convert_to_external(&norm_data, (&x as &[_]).try_into().unwrap());
-                result
-                    .into_iter()
+                // `result` has MAX_NPARAMS capacity, but only the leading `size_hint() - 1`
+                // entries are meaningful features; any trailing slots are inert padding
+                // (relevant once MAX_NPARAMS exceeds the feature's real parameter count).
+                let real_len = self.size_hint() - 1;
+                result[..real_len]
+                    .iter()
+                    .copied()
                     .chain(std::iter::once(reduced_chi2))
                     .map(|x| {
                         x.approx_as::<T>().unwrap_or_else(|_| {

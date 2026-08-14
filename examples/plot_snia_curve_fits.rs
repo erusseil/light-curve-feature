@@ -204,9 +204,9 @@ fn fitted_model(
     let values = feature.eval(ts).expect("Feature cannot be extracted");
     let reduced_chi2 = values[values.len() - 1];
     let model: BoxedModel = match feature {
-        Feature::BazinFit(..) => Box::new(BazinFit::f),
-        Feature::LinexpFit(..) => Box::new(LinexpFit::f),
-        Feature::VillarFit(..) => Box::new(VillarFit::f),
+        Feature::BazinFit(..) => Box::new(BazinFit::<5>::f),
+        Feature::LinexpFit(..) => Box::new(LinexpFit::<4>::f),
+        Feature::VillarFit(..) => Box::new(VillarFit::<7>::f),
         _ => panic!("Unknown *Fit variant"),
     };
     let flux = t.mapv(|t| model(t, &values));
