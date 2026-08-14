@@ -5,7 +5,6 @@ use crate::nl_fit::{
 };
 
 use conv::ConvUtil;
-use smallvec::{SmallVec, smallvec};
 
 const NPARAMS: usize = 4;
 
@@ -112,8 +111,8 @@ lazy_info!(
 );
 
 struct Params<'a, T> {
-    internal: &'a [T],
-    external: SmallVec<[T; MAX_INLINE_PARAMS]>,
+    internal: &'a [T; NPARAMS],
+    external: [T; NPARAMS],
 }
 
 impl<T> Params<'_, T>
@@ -151,12 +150,12 @@ where
     }
 }
 
-impl<T, U> FitModelTrait<T, U> for LinexpFit
+impl<T, U> FitModelTrait<T, U, NPARAMS> for LinexpFit
 where
     T: Float + Into<U>,
     U: LikeFloat,
 {
-    fn model(t: T, param: &[U]) -> U
+    fn model(t: T, param: &[U; NPARAMS]) -> U
     where
         T: Float + Into<U>,
         U: LikeFloat,
@@ -171,13 +170,13 @@ where
     }
 }
 
-impl<T> FitFunctionTrait<T> for LinexpFit where T: Float {}
+impl<T> FitFunctionTrait<T, NPARAMS> for LinexpFit where T: Float {}
 
-impl<T> FitDerivalivesTrait<T> for LinexpFit
+impl<T> FitDerivalivesTrait<T, NPARAMS> for LinexpFit
 where
     T: Float,
 {
-    fn derivatives(t: T, param: &[T], jac: &mut [T]) {
+    fn derivatives(t: T, param: &[T; NPARAMS], jac: &mut [T; NPARAMS]) {
         let x = Params {
             internal: param,
             external: Self::internal_to_dimensionless(param),
@@ -211,12 +210,12 @@ where
     }
 }
 
-impl FitParametersOriginalDimLessTrait for LinexpFit {
+impl FitParametersOriginalDimLessTrait<NPARAMS> for LinexpFit {
     fn orig_to_dimensionless(
         norm_data: &NormalizedData<f64>,
-        orig: &[f64],
-    ) -> SmallVec<[f64; MAX_INLINE_PARAMS]> {
-        smallvec![
+        orig: &[f64; NPARAMS],
+    ) -> [f64; NPARAMS] {
+        [
             norm_data.m_to_norm_scale(orig[0]), // A amplitude
             norm_data.t_to_norm(orig[1]),       // t_0 reference_time
             norm_data.t_to_norm_scale(orig[2]), // tau fall time
@@ -226,9 +225,9 @@ impl FitParametersOriginalDimLessTrait for LinexpFit {
 
     fn dimensionless_to_orig(
         norm_data: &NormalizedData<f64>,
-        norm: &[f64],
-    ) -> SmallVec<[f64; MAX_INLINE_PARAMS]> {
-        smallvec![
+        norm: &[f64; NPARAMS],
+    ) -> [f64; NPARAMS] {
+        [
             norm_data.m_to_orig_scale(norm[0]), // A amplitude
             norm_data.t_to_orig(norm[1]),       // t_0 reference_time
             norm_data.t_to_orig_scale(norm[2]), // tau fall time
@@ -237,24 +236,24 @@ impl FitParametersOriginalDimLessTrait for LinexpFit {
     }
 }
 
-impl<U> FitParametersInternalDimlessTrait<U> for LinexpFit
+impl<U> FitParametersInternalDimlessTrait<U, NPARAMS> for LinexpFit
 where
     U: LikeFloat,
 {
-    fn dimensionless_to_internal(params: &[U]) -> SmallVec<[U; MAX_INLINE_PARAMS]> {
-        SmallVec::from_slice(params)
+    fn dimensionless_to_internal(params: &[U; NPARAMS]) -> [U; NPARAMS] {
+        *params
     }
 
-    fn internal_to_dimensionless(params: &[U]) -> SmallVec<[U; MAX_INLINE_PARAMS]> {
-        smallvec![params[0].abs(), params[1], params[2].abs(), params[3]]
+    fn internal_to_dimensionless(params: &[U; NPARAMS]) -> [U; NPARAMS] {
+        [params[0].abs(), params[1], params[2].abs(), params[3]]
     }
 }
 
-impl FitParametersInternalExternalTrait for LinexpFit {
+impl FitParametersInternalExternalTrait<NPARAMS> for LinexpFit {
     fn jacobian_internal_to_external(
         norm_data: &NormalizedData<f64>,
-        internal: &[f64],
-    ) -> SmallVec<[f64; MAX_INLINE_PARAMS]> {
+        internal: &[f64; NPARAMS],
+    ) -> [f64; NPARAMS] {
         // The full transformation is: external = dimensionless_to_orig(internal_to_dimensionless(internal))
         // internal_to_dimensionless applies abs() to params[0], [2]
         // dimensionless_to_orig scales by m_std (params 0,3) and t_std (params 1,2)
@@ -262,7 +261,7 @@ impl FitParametersInternalExternalTrait for LinexpFit {
         // ∂|x|/∂x = sign(x), so the Jacobian is:
         let m_std = norm_data.m_std();
         let t_std = norm_data.t_std();
-        smallvec![
+        [
             internal[0].signum() * m_std, // A amplitude: |internal[0]| * m_std
             t_std,                        // t0: internal[1] * t_std + t_mean
             internal[2].signum() * t_std, // tau: |internal[2]| * t_std
@@ -307,7 +306,7 @@ impl<T> FeatureEvaluator<T> for LinexpFit
 where
     T: Float,
 {
-    fit_eval!();
+    fit_eval!(NPARAMS);
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, Default, PartialEq)]

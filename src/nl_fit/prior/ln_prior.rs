@@ -94,12 +94,12 @@ impl LnPrior {
     /// This method creates a wrapper that stores references to the prior and normalization data,
     /// allowing it to be fully debuggable. The transformation is applied using the trait's
     /// `convert_to_external` method from the `FitParametersInternalExternalTrait` trait.
-    pub fn with_fit_parameters_transformation<'a, T>(
+    pub fn with_fit_parameters_transformation<'a, T, const MAX_NPARAMS: usize>(
         &'a self,
         norm_data: &'a NormalizedData<f64>,
-    ) -> TransformedLnPrior<'a, T>
+    ) -> TransformedLnPrior<'a, T, MAX_NPARAMS>
     where
-        T: crate::nl_fit::evaluator::FitParametersInternalExternalTrait,
+        T: crate::nl_fit::evaluator::FitParametersInternalExternalTrait<MAX_NPARAMS>,
     {
         TransformedLnPrior {
             prior: self.clone(),
@@ -166,18 +166,18 @@ impl LnPriorTrait for IndComponentsLnPrior {}
 /// Note: This type stores a reference to `NormalizedData` which is runtime data, so it cannot
 /// be serialized. However, the prior itself can be serialized separately.
 #[derive(Debug)]
-pub struct TransformedLnPrior<'a, T>
+pub struct TransformedLnPrior<'a, T, const MAX_NPARAMS: usize>
 where
-    T: crate::nl_fit::evaluator::FitParametersInternalExternalTrait,
+    T: crate::nl_fit::evaluator::FitParametersInternalExternalTrait<MAX_NPARAMS>,
 {
     prior: LnPrior,
     norm_data: &'a NormalizedData<f64>,
     _phantom: std::marker::PhantomData<T>,
 }
 
-impl<'a, T> Clone for TransformedLnPrior<'a, T>
+impl<'a, T, const MAX_NPARAMS: usize> Clone for TransformedLnPrior<'a, T, MAX_NPARAMS>
 where
-    T: crate::nl_fit::evaluator::FitParametersInternalExternalTrait,
+    T: crate::nl_fit::evaluator::FitParametersInternalExternalTrait<MAX_NPARAMS>,
 {
     fn clone(&self) -> Self {
         Self {
@@ -188,9 +188,9 @@ where
     }
 }
 
-impl<'a, T> LnPriorEvaluator for TransformedLnPrior<'a, T>
+impl<'a, T, const MAX_NPARAMS: usize> LnPriorEvaluator for TransformedLnPrior<'a, T, MAX_NPARAMS>
 where
-    T: crate::nl_fit::evaluator::FitParametersInternalExternalTrait,
+    T: crate::nl_fit::evaluator::FitParametersInternalExternalTrait<MAX_NPARAMS>,
 {
     fn ln_prior(&self, params: &[f64], jac: Option<&mut [f64]>) -> f64 {
         let transformed = T::convert_to_external(self.norm_data, params);
@@ -202,7 +202,10 @@ where
 
                 // Apply the chain rule to transform the gradient from external to internal space:
                 // ∂(ln_prior)/∂(internal_i) = ∂(ln_prior)/∂(external_i) × ∂(external_i)/∂(internal_i)
-                let jacobian = T::jacobian_internal_to_external(self.norm_data, params);
+                let params_arr: &[f64; MAX_NPARAMS] = params
+                    .try_into()
+                    .expect("params must have exactly MAX_NPARAMS elements");
+                let jacobian = T::jacobian_internal_to_external(self.norm_data, params_arr);
                 for (grad, jac_elem) in jac.iter_mut().zip(jacobian.iter()) {
                     *grad *= jac_elem;
                 }
@@ -314,47 +317,37 @@ mod tests {
     #[derive(Debug)]
     struct MockFitParameters;
 
-    impl crate::nl_fit::evaluator::FitParametersInternalDimlessTrait<f64> for MockFitParameters {
-        fn dimensionless_to_internal(
-            params: &[f64],
-        ) -> smallvec::SmallVec<[f64; crate::nl_fit::evaluator::MAX_INLINE_PARAMS]> {
-            smallvec::SmallVec::from_slice(params)
+    impl crate::nl_fit::evaluator::FitParametersInternalDimlessTrait<f64, 2> for MockFitParameters {
+        fn dimensionless_to_internal(params: &[f64; 2]) -> [f64; 2] {
+            *params
         }
 
-        fn internal_to_dimensionless(
-            params: &[f64],
-        ) -> smallvec::SmallVec<[f64; crate::nl_fit::evaluator::MAX_INLINE_PARAMS]> {
-            smallvec::SmallVec::from_slice(params)
+        fn internal_to_dimensionless(params: &[f64; 2]) -> [f64; 2] {
+            *params
         }
     }
 
-    impl crate::nl_fit::evaluator::FitParametersOriginalDimLessTrait for MockFitParameters {
-        fn orig_to_dimensionless(
-            _norm_data: &NormalizedData<f64>,
-            orig: &[f64],
-        ) -> smallvec::SmallVec<[f64; crate::nl_fit::evaluator::MAX_INLINE_PARAMS]> {
-            smallvec::SmallVec::from_slice(orig)
+    impl crate::nl_fit::evaluator::FitParametersOriginalDimLessTrait<2> for MockFitParameters {
+        fn orig_to_dimensionless(_norm_data: &NormalizedData<f64>, orig: &[f64; 2]) -> [f64; 2] {
+            *orig
         }
 
-        fn dimensionless_to_orig(
-            _norm_data: &NormalizedData<f64>,
-            norm: &[f64],
-        ) -> smallvec::SmallVec<[f64; crate::nl_fit::evaluator::MAX_INLINE_PARAMS]> {
+        fn dimensionless_to_orig(_norm_data: &NormalizedData<f64>, norm: &[f64; 2]) -> [f64; 2] {
             // Simple transformation: multiply by 2
-            norm.iter().map(|&x| x * 2.0).collect()
+            [norm[0] * 2.0, norm[1] * 2.0]
         }
     }
 
-    impl crate::nl_fit::evaluator::FitParametersInternalExternalTrait for MockFitParameters {
+    impl crate::nl_fit::evaluator::FitParametersInternalExternalTrait<2> for MockFitParameters {
         fn jacobian_internal_to_external(
             _norm_data: &NormalizedData<f64>,
-            internal: &[f64],
-        ) -> smallvec::SmallVec<[f64; crate::nl_fit::evaluator::MAX_INLINE_PARAMS]> {
+            _internal: &[f64; 2],
+        ) -> [f64; 2] {
             // For MockFitParameters:
             // - internal_to_dimensionless is identity, so derivative is 1
             // - dimensionless_to_orig multiplies by 2, so derivative is 2
             // Combined: 1 * 2 = 2 for each component
-            smallvec::smallvec![2.0; internal.len()]
+            [2.0, 2.0]
         }
     }
 
@@ -370,7 +363,7 @@ mod tests {
 
         // Create transformed prior
         let transformed_prior =
-            prior.with_fit_parameters_transformation::<MockFitParameters>(&norm_data);
+            prior.with_fit_parameters_transformation::<MockFitParameters, _>(&norm_data);
 
         // Test with internal parameters [0.5, 0.5]
         // After transformation: [1.0, 1.0] which is within bounds
@@ -393,7 +386,7 @@ mod tests {
 
         let prior: LnPrior = LnPrior::none();
         let transformed_prior =
-            prior.with_fit_parameters_transformation::<MockFitParameters>(&norm_data);
+            prior.with_fit_parameters_transformation::<MockFitParameters, _>(&norm_data);
         let cloned = transformed_prior.clone();
 
         let params = [1.0, 2.0];
@@ -410,7 +403,7 @@ mod tests {
 
         let prior: LnPrior = LnPrior::none();
         let transformed_prior =
-            prior.with_fit_parameters_transformation::<MockFitParameters>(&norm_data);
+            prior.with_fit_parameters_transformation::<MockFitParameters, _>(&norm_data);
 
         let debug_str = format!("{:?}", transformed_prior);
         assert!(debug_str.contains("TransformedLnPrior"));
@@ -496,7 +489,7 @@ mod tests {
 
         // Create transformed prior
         let transformed_prior =
-            prior.with_fit_parameters_transformation::<MockFitParameters>(&norm_data);
+            prior.with_fit_parameters_transformation::<MockFitParameters, _>(&norm_data);
 
         // Test at internal params [0.5, 1.0]
         // MockFitParameters transforms: external = internal * 2

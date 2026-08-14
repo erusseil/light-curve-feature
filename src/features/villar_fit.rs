@@ -6,7 +6,6 @@ use crate::nl_fit::{
 
 use conv::ConvUtil;
 use ordered_float::NotNan;
-use smallvec::{SmallVec, smallvec};
 
 const NPARAMS: usize = 7;
 
@@ -132,12 +131,12 @@ lazy_info!(
     variability_required: true,
 );
 
-impl<T, U> FitModelTrait<T, U> for VillarFit
+impl<T, U> FitModelTrait<T, U, NPARAMS> for VillarFit
 where
     T: Float + Into<U>,
     U: LikeFloat,
 {
-    fn model(t: T, param: &[U]) -> U {
+    fn model(t: T, param: &[U; NPARAMS]) -> U {
         let t: U = t.into();
         let x = Params {
             internal: param,
@@ -147,13 +146,13 @@ where
     }
 }
 
-impl<T> FitFunctionTrait<T> for VillarFit where T: Float {}
+impl<T> FitFunctionTrait<T, NPARAMS> for VillarFit where T: Float {}
 
-impl<T> FitDerivalivesTrait<T> for VillarFit
+impl<T> FitDerivalivesTrait<T, NPARAMS> for VillarFit
 where
     T: Float,
 {
-    fn derivatives(t: T, param: &[T], jac: &mut [T]) {
+    fn derivatives(t: T, param: &[T; NPARAMS], jac: &mut [T; NPARAMS]) {
         let x = Params {
             internal: param,
             external: Self::internal_to_dimensionless(param),
@@ -222,12 +221,12 @@ where
     }
 }
 
-impl FitParametersOriginalDimLessTrait for VillarFit {
+impl FitParametersOriginalDimLessTrait<NPARAMS> for VillarFit {
     fn orig_to_dimensionless(
         norm_data: &NormalizedData<f64>,
-        orig: &[f64],
-    ) -> SmallVec<[f64; MAX_INLINE_PARAMS]> {
-        smallvec![
+        orig: &[f64; NPARAMS],
+    ) -> [f64; NPARAMS] {
+        [
             norm_data.m_to_norm_scale(orig[0]), // A amplitude
             norm_data.m_to_norm(orig[1]),       // c baseline
             norm_data.t_to_norm(orig[2]),       // t_0 reference time
@@ -240,9 +239,9 @@ impl FitParametersOriginalDimLessTrait for VillarFit {
 
     fn dimensionless_to_orig(
         norm_data: &NormalizedData<f64>,
-        norm: &[f64],
-    ) -> SmallVec<[f64; MAX_INLINE_PARAMS]> {
-        smallvec![
+        norm: &[f64; NPARAMS],
+    ) -> [f64; NPARAMS] {
+        [
             norm_data.m_to_orig_scale(norm[0]), // A amplitude
             norm_data.m_to_orig(norm[1]),       // c baseline
             norm_data.t_to_orig(norm[2]),       // t_0 reference time
@@ -254,12 +253,12 @@ impl FitParametersOriginalDimLessTrait for VillarFit {
     }
 }
 
-impl<U> FitParametersInternalDimlessTrait<U> for VillarFit
+impl<U> FitParametersInternalDimlessTrait<U, NPARAMS> for VillarFit
 where
     U: LikeFloat,
 {
-    fn dimensionless_to_internal(params: &[U]) -> SmallVec<[U; MAX_INLINE_PARAMS]> {
-        smallvec![
+    fn dimensionless_to_internal(params: &[U; NPARAMS]) -> [U; NPARAMS] {
+        [
             params[0],
             params[1],
             params[2],
@@ -270,8 +269,8 @@ where
         ]
     }
 
-    fn internal_to_dimensionless(params: &[U]) -> SmallVec<[U; MAX_INLINE_PARAMS]> {
-        smallvec![
+    fn internal_to_dimensionless(params: &[U; NPARAMS]) -> [U; NPARAMS] {
+        [
             params[0].abs(),
             params[1],
             params[2],
@@ -283,11 +282,11 @@ where
     }
 }
 
-impl FitParametersInternalExternalTrait for VillarFit {
+impl FitParametersInternalExternalTrait<NPARAMS> for VillarFit {
     fn jacobian_internal_to_external(
         norm_data: &NormalizedData<f64>,
-        internal: &[f64],
-    ) -> SmallVec<[f64; MAX_INLINE_PARAMS]> {
+        internal: &[f64; NPARAMS],
+    ) -> [f64; NPARAMS] {
         // The full transformation is: external = dimensionless_to_orig(internal_to_dimensionless(internal))
         //
         // internal_to_dimensionless:
@@ -306,7 +305,7 @@ impl FitParametersInternalExternalTrait for VillarFit {
         let nu = Self::b_to_nu(internal[5]);
         let d_nu_d_b = (1.0 - nu.powi(2)) * internal[5].signum();
 
-        smallvec![
+        [
             internal[0].signum() * m_std, // A amplitude: |internal[0]| * m_std
             m_std,                        // c baseline: internal[1] * m_std + m_mean
             t_std,                        // t0: internal[2] * t_std + t_mean
@@ -360,12 +359,12 @@ impl<T> FeatureEvaluator<T> for VillarFit
 where
     T: Float,
 {
-    fit_eval!();
+    fit_eval!(NPARAMS);
 }
 
 struct Params<'a, T> {
-    internal: &'a [T],
-    external: SmallVec<[T; MAX_INLINE_PARAMS]>,
+    internal: &'a [T; NPARAMS],
+    external: [T; NPARAMS],
 }
 
 impl<T> Params<'_, T>

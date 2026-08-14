@@ -5,7 +5,6 @@ use crate::nl_fit::{
 };
 
 use conv::ConvUtil;
-use smallvec::{SmallVec, smallvec};
 
 const NPARAMS: usize = 5;
 
@@ -114,8 +113,8 @@ lazy_info!(
 );
 
 struct Params<'a, T> {
-    internal: &'a [T],
-    external: SmallVec<[T; MAX_INLINE_PARAMS]>,
+    internal: &'a [T; NPARAMS],
+    external: [T; NPARAMS],
 }
 
 impl<T> Params<'_, T>
@@ -163,12 +162,12 @@ where
     }
 }
 
-impl<T, U> FitModelTrait<T, U> for BazinFit
+impl<T, U> FitModelTrait<T, U, NPARAMS> for BazinFit
 where
     T: Float + Into<U>,
     U: LikeFloat,
 {
-    fn model(t: T, param: &[U]) -> U
+    fn model(t: T, param: &[U; NPARAMS]) -> U
     where
         T: Float + Into<U>,
         U: LikeFloat,
@@ -184,13 +183,13 @@ where
     }
 }
 
-impl<T> FitFunctionTrait<T> for BazinFit where T: Float {}
+impl<T> FitFunctionTrait<T, NPARAMS> for BazinFit where T: Float {}
 
-impl<T> FitDerivalivesTrait<T> for BazinFit
+impl<T> FitDerivalivesTrait<T, NPARAMS> for BazinFit
 where
     T: Float,
 {
-    fn derivatives(t: T, param: &[T], jac: &mut [T]) {
+    fn derivatives(t: T, param: &[T; NPARAMS], jac: &mut [T; NPARAMS]) {
         let x = Params {
             internal: param,
             external: Self::internal_to_dimensionless(param),
@@ -228,12 +227,12 @@ where
     }
 }
 
-impl FitParametersOriginalDimLessTrait for BazinFit {
+impl FitParametersOriginalDimLessTrait<NPARAMS> for BazinFit {
     fn orig_to_dimensionless(
         norm_data: &NormalizedData<f64>,
-        orig: &[f64],
-    ) -> SmallVec<[f64; MAX_INLINE_PARAMS]> {
-        smallvec![
+        orig: &[f64; NPARAMS],
+    ) -> [f64; NPARAMS] {
+        [
             norm_data.m_to_norm_scale(orig[0]), // A amplitude
             norm_data.m_to_norm(orig[1]),       // c baseline
             norm_data.t_to_norm(orig[2]),       // t_0 reference_time
@@ -244,9 +243,9 @@ impl FitParametersOriginalDimLessTrait for BazinFit {
 
     fn dimensionless_to_orig(
         norm_data: &NormalizedData<f64>,
-        norm: &[f64],
-    ) -> SmallVec<[f64; MAX_INLINE_PARAMS]> {
-        smallvec![
+        norm: &[f64; NPARAMS],
+    ) -> [f64; NPARAMS] {
+        [
             norm_data.m_to_orig_scale(norm[0]), // A amplitude
             norm_data.m_to_orig(norm[1]),       // c baseline
             norm_data.t_to_orig(norm[2]),       // t_0 reference_time
@@ -256,16 +255,16 @@ impl FitParametersOriginalDimLessTrait for BazinFit {
     }
 }
 
-impl<U> FitParametersInternalDimlessTrait<U> for BazinFit
+impl<U> FitParametersInternalDimlessTrait<U, NPARAMS> for BazinFit
 where
     U: LikeFloat,
 {
-    fn dimensionless_to_internal(params: &[U]) -> SmallVec<[U; MAX_INLINE_PARAMS]> {
-        SmallVec::from_slice(params)
+    fn dimensionless_to_internal(params: &[U; NPARAMS]) -> [U; NPARAMS] {
+        *params
     }
 
-    fn internal_to_dimensionless(params: &[U]) -> SmallVec<[U; MAX_INLINE_PARAMS]> {
-        smallvec![
+    fn internal_to_dimensionless(params: &[U; NPARAMS]) -> [U; NPARAMS] {
+        [
             params[0].abs(),
             params[1],
             params[2],
@@ -275,11 +274,11 @@ where
     }
 }
 
-impl FitParametersInternalExternalTrait for BazinFit {
+impl FitParametersInternalExternalTrait<NPARAMS> for BazinFit {
     fn jacobian_internal_to_external(
         norm_data: &NormalizedData<f64>,
-        internal: &[f64],
-    ) -> SmallVec<[f64; MAX_INLINE_PARAMS]> {
+        internal: &[f64; NPARAMS],
+    ) -> [f64; NPARAMS] {
         // The full transformation is: external = dimensionless_to_orig(internal_to_dimensionless(internal))
         // internal_to_dimensionless applies abs() to params[0], [3], [4]
         // dimensionless_to_orig scales by m_std (params 0,1) and t_std (params 2,3,4)
@@ -287,7 +286,7 @@ impl FitParametersInternalExternalTrait for BazinFit {
         // ∂|x|/∂x = sign(x), so the Jacobian is:
         let m_std = norm_data.m_std();
         let t_std = norm_data.t_std();
-        smallvec![
+        [
             internal[0].signum() * m_std, // A amplitude: |internal[0]| * m_std
             m_std,                        // B baseline: internal[1] * m_std + m_mean
             t_std,                        // t0: internal[2] * t_std + t_mean
@@ -335,7 +334,7 @@ impl<T> FeatureEvaluator<T> for BazinFit
 where
     T: Float,
 {
-    fit_eval!();
+    fit_eval!(NPARAMS);
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, Default, PartialEq)]
@@ -616,8 +615,9 @@ mod tests {
                 );
                 let result = bazin.eval(&mut ts).unwrap();
 
+                let result_arr: [f64; NPARAMS] = result[..NPARAMS].try_into().unwrap();
                 let t_model = Array1::linspace(t[0] - 1.0, t[t.len() - 1] + 1.0, 100);
-                let flux_model = t_model.mapv(|x| BazinFit::model(x, &result[..NPARAMS]));
+                let flux_model = t_model.mapv(|x| BazinFit::model(x, &result_arr));
                 flux_model.mapv(|y| -2.5 * f64::log10(y / f0))
             })
             .collect();
@@ -675,4 +675,16 @@ mod tests {
     }
 
     check_fit_jacobian!(BazinFit);
+
+    /// A wrong-length parameter slice must panic loudly (via `try_into`'s `.expect`) rather than
+    /// silently truncating or padding -- this is the boundary between the solver's runtime-length
+    /// `&[f64]` and the feature's fixed-size `[f64; NPARAMS]` math.
+    #[test]
+    #[should_panic(expected = "orig must have exactly MAX_NPARAMS elements")]
+    fn bazin_fit_convert_to_internal_wrong_length_panics() {
+        let mut ts = TimeSeries::new_without_weight(vec![1.0, 2.0, 3.0], vec![1.0, 2.0, 3.0]);
+        let norm_data = NormalizedData::<f64>::from_ts(&mut ts);
+        let wrong_length = vec![1.0; NPARAMS + 1];
+        let _ = BazinFit::convert_to_internal(&norm_data, &wrong_length);
+    }
 }

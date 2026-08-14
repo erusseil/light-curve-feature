@@ -1,7 +1,6 @@
 use crate::nl_fit::bounds::within_bounds;
 use crate::nl_fit::curve_fit::{CurveFitAlgorithm, CurveFitResult, CurveFitTrait};
 use crate::nl_fit::data::Data;
-use crate::nl_fit::evaluator::MAX_INLINE_PARAMS;
 use crate::nl_fit::prior::ln_prior::LnPriorEvaluator;
 
 use ndarray::Zip;
@@ -10,7 +9,6 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use smallvec::{SmallVec, smallvec};
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::rc::Rc;
@@ -95,8 +93,8 @@ struct LogpFunc<F, DF, LP> {
     model: F,
     derivatives: DF,
     ln_prior: LP,
-    lower: SmallVec<[f64; MAX_INLINE_PARAMS]>,
-    upper: SmallVec<[f64; MAX_INLINE_PARAMS]>,
+    lower: Vec<f64>,
+    upper: Vec<f64>,
 }
 
 impl<F, DF, LP> HasDims for LogpFunc<F, DF, LP> {
@@ -133,10 +131,10 @@ where
 
         // Calculate log-likelihood (negative chi-squared)
         let mut residual = 0.0;
-        let mut grad_array: SmallVec<[f64; MAX_INLINE_PARAMS]> = smallvec![0.0; nparams];
+        let mut grad_array = vec![0.0; nparams];
 
         // Compute -chi^2/2 and its gradient
-        let mut model_grad: SmallVec<[f64; MAX_INLINE_PARAMS]> = smallvec![0.0; nparams];
+        let mut model_grad = vec![0.0; nparams];
         Zip::from(&self.ts.t)
             .and(&self.ts.m)
             .and(&self.ts.inv_err)
@@ -155,7 +153,7 @@ where
         let lnlike = -0.5 * residual;
 
         // Add prior and compute its gradient
-        let mut prior_grad: SmallVec<[f64; MAX_INLINE_PARAMS]> = smallvec![0.0; nparams];
+        let mut prior_grad = vec![0.0; nparams];
         let lnprior = self.ln_prior.ln_prior(params, Some(&mut prior_grad));
 
         // Gradient is d(lnlike + lnprior)/d(params)
@@ -200,8 +198,8 @@ impl CurveFitTrait for NutsCurveFit {
             model: model.clone(),
             derivatives: derivatives.clone(),
             ln_prior: ln_prior.clone(),
-            lower: SmallVec::from_slice(bounds.0),
-            upper: SmallVec::from_slice(bounds.1),
+            lower: bounds.0.to_vec(),
+            upper: bounds.1.to_vec(),
         };
 
         let math = CpuMath::new(logp_func);
@@ -279,7 +277,7 @@ mod tests {
     use crate::nl_fit::data::NormalizedData;
     use crate::nl_fit::evaluator::{
         FitParametersInternalDimlessTrait, FitParametersInternalExternalTrait,
-        FitParametersOriginalDimLessTrait, MAX_INLINE_PARAMS,
+        FitParametersOriginalDimLessTrait,
     };
     use crate::nl_fit::prior::ln_prior::LnPrior;
     use crate::nl_fit::prior::ln_prior_1d::LnPrior1D;
@@ -296,46 +294,36 @@ mod tests {
     /// with external = dimensionless (no additional scaling).
     struct SimpleConstantModel;
 
-    impl FitParametersInternalDimlessTrait<f64> for SimpleConstantModel {
-        fn dimensionless_to_internal(
-            params: &[f64],
-        ) -> smallvec::SmallVec<[f64; MAX_INLINE_PARAMS]> {
-            smallvec::SmallVec::from_slice(params)
+    impl FitParametersInternalDimlessTrait<f64, 1> for SimpleConstantModel {
+        fn dimensionless_to_internal(params: &[f64; 1]) -> [f64; 1] {
+            *params
         }
 
-        fn internal_to_dimensionless(
-            params: &[f64],
-        ) -> smallvec::SmallVec<[f64; MAX_INLINE_PARAMS]> {
-            smallvec::smallvec![params[0].abs()] // Apply abs() transformation
+        fn internal_to_dimensionless(params: &[f64; 1]) -> [f64; 1] {
+            [params[0].abs()] // Apply abs() transformation
         }
     }
 
-    impl FitParametersOriginalDimLessTrait for SimpleConstantModel {
-        fn orig_to_dimensionless(
-            _norm_data: &NormalizedData<f64>,
-            orig: &[f64],
-        ) -> smallvec::SmallVec<[f64; MAX_INLINE_PARAMS]> {
+    impl FitParametersOriginalDimLessTrait<1> for SimpleConstantModel {
+        fn orig_to_dimensionless(_norm_data: &NormalizedData<f64>, orig: &[f64; 1]) -> [f64; 1] {
             // No scaling - external = dimensionless for this simple model
-            smallvec::SmallVec::from_slice(orig)
+            *orig
         }
 
-        fn dimensionless_to_orig(
-            _norm_data: &NormalizedData<f64>,
-            norm: &[f64],
-        ) -> smallvec::SmallVec<[f64; MAX_INLINE_PARAMS]> {
+        fn dimensionless_to_orig(_norm_data: &NormalizedData<f64>, norm: &[f64; 1]) -> [f64; 1] {
             // No scaling - external = dimensionless for this simple model
-            smallvec::SmallVec::from_slice(norm)
+            *norm
         }
     }
 
-    impl FitParametersInternalExternalTrait for SimpleConstantModel {
+    impl FitParametersInternalExternalTrait<1> for SimpleConstantModel {
         fn jacobian_internal_to_external(
             _norm_data: &NormalizedData<f64>,
-            internal: &[f64],
-        ) -> smallvec::SmallVec<[f64; MAX_INLINE_PARAMS]> {
+            internal: &[f64; 1],
+        ) -> [f64; 1] {
             // external = |internal|
             // d(external)/d(internal) = sign(internal)
-            smallvec::smallvec![internal[0].signum()]
+            [internal[0].signum()]
         }
     }
 
@@ -393,7 +381,7 @@ mod tests {
 
         // Transform prior to work with internal parameters
         let transformed_prior =
-            prior.with_fit_parameters_transformation::<SimpleConstantModel>(&norm_data);
+            prior.with_fit_parameters_transformation::<SimpleConstantModel, _>(&norm_data);
 
         // Model: f(t) = |internal[0]|
         let model = |_t: f64, params: &[f64]| -> f64 { params[0].abs() };
@@ -468,7 +456,7 @@ mod tests {
         // Prior in external space: N(1.0, 0.5²)
         let prior: LnPrior = LnPrior::ind_components(vec![LnPrior1D::normal(1.0, 0.5)]);
         let transformed_prior =
-            prior.with_fit_parameters_transformation::<SimpleConstantModel>(&norm_data);
+            prior.with_fit_parameters_transformation::<SimpleConstantModel, _>(&norm_data);
 
         // Test with both positive and negative internal parameters
         // The key insight: for external = |internal|, the gradient should flip sign
@@ -541,7 +529,7 @@ mod tests {
 
         let prior: LnPrior = LnPrior::ind_components(vec![LnPrior1D::normal(1.0, 0.5)]);
         let transformed_prior =
-            prior.with_fit_parameters_transformation::<SimpleConstantModel>(&norm_data);
+            prior.with_fit_parameters_transformation::<SimpleConstantModel, _>(&norm_data);
 
         // Test that ln_prior(+x) == ln_prior(-x) for the same |x|
         for &x in &[0.5, 1.0, 1.5, 2.0] {

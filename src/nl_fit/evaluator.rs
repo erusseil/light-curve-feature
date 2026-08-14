@@ -4,35 +4,29 @@ use crate::nl_fit::{CurveFitAlgorithm, LikeFloat, LnPrior, data::NormalizedData}
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use smallvec::SmallVec;
 
-/// Inline capacity for [`FitParametersInternalDimlessTrait`]'s per-point-hot transforms: covers
-/// every current fixed-`NPARAMS` feature (Bazin=5, Linexp=4, Villar=7) without spilling to the
-/// heap. Larger parameter counts still work, just via a heap allocation past this size.
-pub const MAX_INLINE_PARAMS: usize = 8;
-
-pub trait FitModelTrait<T, U>
+pub trait FitModelTrait<T, U, const MAX_NPARAMS: usize>
 where
     T: Float + Into<U>,
     U: LikeFloat,
 {
-    fn model(t: T, param: &[U]) -> U
+    fn model(t: T, param: &[U; MAX_NPARAMS]) -> U
     where
         T: Float + Into<U>,
         U: LikeFloat;
 }
 
-pub trait FitFunctionTrait<T: Float>:
-    FitModelTrait<T, T> + FitParametersInternalDimlessTrait<T>
+pub trait FitFunctionTrait<T: Float, const MAX_NPARAMS: usize>:
+    FitModelTrait<T, T, MAX_NPARAMS> + FitParametersInternalDimlessTrait<T, MAX_NPARAMS>
 {
-    fn f(t: T, values: &[T]) -> T {
+    fn f(t: T, values: &[T; MAX_NPARAMS]) -> T {
         let internal = Self::dimensionless_to_internal(values);
         Self::model(t, &internal)
     }
 }
 
-pub trait FitDerivalivesTrait<T: Float> {
-    fn derivatives(t: T, param: &[T], jac: &mut [T]);
+pub trait FitDerivalivesTrait<T: Float, const MAX_NPARAMS: usize> {
+    fn derivatives(t: T, param: &[T; MAX_NPARAMS], jac: &mut [T; MAX_NPARAMS]);
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema, PartialEq)]
@@ -86,38 +80,42 @@ pub trait FitInitsBoundsTrait<T: Float> {
     fn init_and_bounds_from_ts(&self, ts: &mut TimeSeries<T>) -> FitInitsBoundsArrays;
 }
 
-pub trait FitParametersInternalDimlessTrait<U: LikeFloat> {
-    fn dimensionless_to_internal(params: &[U]) -> SmallVec<[U; MAX_INLINE_PARAMS]>;
+pub trait FitParametersInternalDimlessTrait<U: LikeFloat, const MAX_NPARAMS: usize> {
+    fn dimensionless_to_internal(params: &[U; MAX_NPARAMS]) -> [U; MAX_NPARAMS];
 
-    fn internal_to_dimensionless(params: &[U]) -> SmallVec<[U; MAX_INLINE_PARAMS]>;
+    fn internal_to_dimensionless(params: &[U; MAX_NPARAMS]) -> [U; MAX_NPARAMS];
 }
 
-pub trait FitParametersOriginalDimLessTrait {
+pub trait FitParametersOriginalDimLessTrait<const MAX_NPARAMS: usize> {
     fn orig_to_dimensionless(
         norm_data: &NormalizedData<f64>,
-        orig: &[f64],
-    ) -> SmallVec<[f64; MAX_INLINE_PARAMS]>;
+        orig: &[f64; MAX_NPARAMS],
+    ) -> [f64; MAX_NPARAMS];
 
     fn dimensionless_to_orig(
         norm_data: &NormalizedData<f64>,
-        norm: &[f64],
-    ) -> SmallVec<[f64; MAX_INLINE_PARAMS]>;
+        norm: &[f64; MAX_NPARAMS],
+    ) -> [f64; MAX_NPARAMS];
 }
 
-pub trait FitParametersInternalExternalTrait:
-    FitParametersInternalDimlessTrait<f64> + FitParametersOriginalDimLessTrait
+pub trait FitParametersInternalExternalTrait<const MAX_NPARAMS: usize>:
+    FitParametersInternalDimlessTrait<f64, MAX_NPARAMS> + FitParametersOriginalDimLessTrait<MAX_NPARAMS>
 {
-    fn convert_to_internal(
-        norm_data: &NormalizedData<f64>,
-        orig: &[f64],
-    ) -> SmallVec<[f64; MAX_INLINE_PARAMS]> {
+    /// `orig` must have exactly `MAX_NPARAMS` elements -- true for every caller in this crate,
+    /// since it always originates from this same feature's own `FitInitsBoundsArrays`.
+    fn convert_to_internal(norm_data: &NormalizedData<f64>, orig: &[f64]) -> [f64; MAX_NPARAMS] {
+        let orig: &[f64; MAX_NPARAMS] = orig
+            .try_into()
+            .expect("orig must have exactly MAX_NPARAMS elements");
         Self::dimensionless_to_internal(&Self::orig_to_dimensionless(norm_data, orig))
     }
 
-    fn convert_to_external(
-        norm_data: &NormalizedData<f64>,
-        params: &[f64],
-    ) -> SmallVec<[f64; MAX_INLINE_PARAMS]> {
+    /// `params` must have exactly `MAX_NPARAMS` elements -- true for every caller in this
+    /// crate, since it always originates from this same feature's own `curve_fit` call.
+    fn convert_to_external(norm_data: &NormalizedData<f64>, params: &[f64]) -> [f64; MAX_NPARAMS] {
+        let params: &[f64; MAX_NPARAMS] = params
+            .try_into()
+            .expect("params must have exactly MAX_NPARAMS elements");
         Self::dimensionless_to_orig(norm_data, &Self::internal_to_dimensionless(params))
     }
 
@@ -139,8 +137,8 @@ pub trait FitParametersInternalExternalTrait:
     /// Since both transformations are element-wise, the full Jacobian is diagonal.
     fn jacobian_internal_to_external(
         norm_data: &NormalizedData<f64>,
-        internal: &[f64],
-    ) -> SmallVec<[f64; MAX_INLINE_PARAMS]>;
+        internal: &[f64; MAX_NPARAMS],
+    ) -> [f64; MAX_NPARAMS];
 }
 
 pub trait FitFeatureEvaluatorGettersTrait {
